@@ -1,0 +1,29 @@
+// node orders.mjs [OUTDIR]: read-only look at the JLC order history and the cart.
+// Expands each order's item list ("Show All"), then writes orders.txt/.png and cart.txt/.png
+// to OUTDIR (default .) and prints the order rows. Clicks nothing else: never Pay, Cancel or Checkout.
+// The pages show the account holder's details: check a screenshot before posting it.
+import fs from 'node:fs';
+import {signedIn, sleep, realClick} from './lib.mjs';
+const out = process.argv[2] || '.';
+fs.mkdirSync(out, {recursive: true});
+const b = await signedIn();
+await b.goto('https://jlcpcb.com/user-center/orders/', 12000); await sleep(6000);
+if (!/user-center\/orders/.test(await b.ev('location.href'))) { console.error('signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); }
+// "Show All" needs a real mouse click, and opening one order can close another: open them one at a time
+// and keep each order's own block of text.
+const rows = () => b.ev(`(() => { const t = document.body.innerText; const i = t.indexOf('Operation'); return t.slice(i < 0 ? 0 : i + 10).replace(/\\n\\s*\\n/g, '\\n'); })()`);
+const link = `[...document.querySelectorAll('a')].filter(e => e.textContent.trim() === 'Show All')`;
+const idOf = `(e => { let p = e, m = null; while (p && !(m = p.innerText.match(/W20\\d{14,}/))) p = p.parentElement; return m && m[0]; })`;
+const ids = JSON.parse(await b.ev(`JSON.stringify(${link}.map(${idOf}).filter(Boolean))`));
+let text = await rows();
+for (const id of ids) {
+  if (!await realClick(b, `${link}.find(e => ${idOf}(e) === ${JSON.stringify(id)})`)) continue;
+  await sleep(4000);
+  const t = await rows(), i = t.indexOf(id), j = t.indexOf(`All (${id})`, i);
+  text += `\n--- ${id}, items ---\n` + t.slice(i, j < 0 ? undefined : j);
+}
+fs.writeFileSync(`${out}/orders.txt`, text); await b.shot(`${out}/orders.png`);
+console.log(text);
+await b.goto('https://cart.jlcpcb.com/shopcart/cart/', 12000); await sleep(6000);
+fs.writeFileSync(`${out}/cart.txt`, await b.ev('document.body.innerText')); await b.shot(`${out}/cart.png`);
+await b.close(); process.exit(0);

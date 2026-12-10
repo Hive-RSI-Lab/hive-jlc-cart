@@ -1,0 +1,29 @@
+{
+  "mask_css": [".address-item", ".break-words"],
+  "note": "Selectors up to Submit Order come from the dry walk of 2026-11-24 (it passed, OCR clean, address masked). JLC's checkout is one page in three parts: 1 address, Continue; 2 shipping, Continue; 3 Pay Directly / Review Before Payment, Submit Order. Submit Order CREATES the order (unpaid); the card and any balance show only on the payment page after it (Stripe frames load there). So a dry run ends with place = Submit Order (reads the totals, presses nothing), and a real run clicks Submit Order and then meets the payment page for the first time: its selectors below are guesses until that run.",
+  "steps": [
+    {"goto": "https://cart.jlcpcb.com/shopcart/cart", "note": "the cart; the recorder is signed in with session-export's cookies"},
+    {"waitFor": "text=FILE-NAME", "note": "the cart's rows load after .cart-checkbox's header box: wait for the item itself"},
+    {"wait": 2000},
+    {"expect": "FILE-NAME", "note": "the cart fingerprint: one expect per item the Link request named (file name, or a word of its row such as 'Assemble Both Sides'); long digit runs (Y11-14029763A) are masked and never match"},
+    {"check": ".data-choice-list label.cart-checkbox:not(.is-disabled)", "note": "the item rows' boxes (the first .cart-checkbox is Select All); with more than one live item, narrow it; ticking pays nothing"},
+    {"wait": 2500},
+    {"click": "button:has-text('Secure Checkout')", "note": "goes to trade.jlcpcb.com/checkout/payMethod/"},
+    {"waitFor": "text=1. Shipping Address"},
+    {"wait": 2000},
+    {"click": "button:has-text('Continue')", "note": "keeps the default address"},
+    {"waitFor": "label:has-text('UPS Worldwide Express Saver')", "note": "text= matches a hidden popover copy first: use the label"},
+    {"click": "label:has-text('UPS Worldwide Express Saver')", "note": "the shipping the Link request priced (DHL Express, FedEx Express, Global Standard Direct Line are the others)"},
+    {"wait": 1500},
+    {"click": "button:has-text('Continue')"},
+    {"waitFor": "text=Pay Directly", "note": "Pay Directly is ticked by default"},
+    {"wait": 1500},
+    {"wallet": "no-card", "note": "before Submit Order: the Pay Directly page shows no saved card and no balance but 0 (before every checkout; a dry walk checks it too)"},
+    {"shot": "checkout"},
+    {"place": "button:has-text('Submit Order')", "note": "DRY RUN ENDS HERE: reads Merchandise Total and Grand Total, presses nothing. A real run makes this a click and goes on below"},
+    {"wallet": "empty", "note": "REAL RUN, payment page (unmapped): stop on any saved card, a balance that isn't 0, or no balance line"},
+    {"place": "button:has-text('Pay')", "note": "REAL RUN (unmapped): --max-total is the approved total and a cent off stops"},
+    {"waitFor": "text=Payment Successful", "note": "a real run must confirm the order after place (exit 2 without it); the wording is a guess until the first real order"},
+    {"shot": "receipt"}
+  ]
+}

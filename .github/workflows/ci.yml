@@ -1,0 +1,40 @@
+name: ci
+# jlc-cart's own tests on GitHub's standard hosted runner of a public repository (free, no minute cap).
+# The module train releases a commit only when this check is green. They are offline: no JLCPCB or
+# LCSC page is opened, and the checkout tests stop before Chrome starts.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: tests
+        shell: bash
+        run: |
+          { python3 -m unittest discover -s tests -p 'test_*.py' -v && node --test tests/*.mjs; } 2>&1 | tee "$RUNNER_TEMP/check.log"
+          test "${PIPESTATUS[0]}" = 0
+      - name: name the failing cases
+        if: failure()
+        shell: bash
+        run: |
+          grep -a -E '^(FAIL|ERROR|not ok|Traceback|[A-Za-z]*Error)' "$RUNNER_TEMP/check.log" | head -20 | while IFS= read -r l; do
+            echo "::error::${l:0:400}"
+          done

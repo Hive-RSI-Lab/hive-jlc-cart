@@ -1,0 +1,48 @@
+// checkout.mjs - JLC checkout through `hive buy record` (or `h2`: HIVE_CMD), signed in with this profile's session (session-export.mjs).
+//   node checkout.mjs dry STEPS.json [--max-total N] [--contact FILE]   practice walk: no card, presses nothing at Place Order
+//   node checkout.mjs pay BUY_ID STEPS.json [--contact FILE]            the real run, after the person approved BUY_ID in Link
+//   node checkout.mjs requote SHOPS.json [--contact FILE] [--rate CUR=X] `hive buy requote`, signed in: shops marked "session": true get
+//                                                                         the session (a dry run each, no card), the others run as ever
+// The session goes to a fresh mkdtemp dir (mode 700) in $TMPDIR and is deleted when the run ends, on any exit or signal.
+// Rules (the hive's ruling on JLC checkouts): one Link request per order, for the full total after shipping is chosen, naming JLCPCB; a total
+// a cent off or a changed cart means cancel and ask again; never tick save-card, never top up, never buy a coupon; a 3-D Secure
+// prompt is the person's step (buy record exits 6). See checkout-steps.example.json for the steps' shape.
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawn, execFileSync} from 'node:child_process'; import {CMD} from './paths.mjs';
+const here = path.dirname(new URL(import.meta.url).pathname);
+const [mode, ...rest] = process.argv.slice(2);
+const usage = () => { console.error('usage: node checkout.mjs dry STEPS.json [--max-total N] [--contact FILE]\n       node checkout.mjs pay BUY_ID STEPS.json [--contact FILE]\n       node checkout.mjs requote SHOPS.json [--contact FILE] [--rate CUR=X]'); process.exit(2); };
+const opt = (name) => { const i = rest.indexOf(name); if (i < 0) return null; const v = rest[i + 1]; if (!v || v.startsWith('--')) usage(); rest.splice(i, 2); return v; };
+const maxTotal = opt('--max-total'), contact = opt('--contact'), rate = opt('--rate');
+let buyArgs;
+if (rate && mode !== 'requote') usage();
+if (mode === 'dry' && rest.length === 1) buyArgs = ['record', '--dry', '--url', 'https://jlcpcb.com/', '--steps', rest[0], ...(maxTotal ? ['--max-total', maxTotal] : [])];
+else if (mode === 'pay' && rest.length === 2 && !maxTotal) buyArgs = ['record', rest[0], '--steps', rest[1]];
+else if (mode === 'requote' && rest.length === 1 && !maxTotal) buyArgs = ['requote', rest[0], ...(rate ? ['--rate', rate] : [])];
+else usage();
+// a real run's host comes from the buy's url: it must be JLCPCB's main site, the same host the dry run walked (a cart. or www. url
+// would stop at JLC's own pages, or read JLC's redirect after the order button as a bank's step)
+if (mode === 'pay') {
+  let b; try { b = JSON.parse(execFileSync(CMD, ['buy', 'show', rest[0]], {encoding: 'utf8'})); } catch { console.error('checkout: ' + CMD + ' buy show ' + rest[0] + ' failed'); process.exit(2); }
+  if (!/^https:\/\/jlcpcb\.com\//.test(b.url || '') || !/jlcpcb/i.test(b.merchant || '')) { console.error('checkout: the buy must name JLCPCB with --url https://jlcpcb.com/; this one is ' + (b.merchant || '?') + ' at ' + (b.url || '?')); process.exit(2); }
+}
+if (contact) buyArgs.push('--contact', contact);
+// a run killed with SIGKILL can't delete its session: sweep this user's session dirs older than an hour (no run is that long)
+const tdir = process.env.TMPDIR || os.tmpdir();
+for (const d of fs.readdirSync(tdir)) {
+  if (!d.startsWith('jlc-session-')) continue;
+  try { const st = fs.lstatSync(path.join(tdir, d)); if (st.isDirectory() && st.uid === process.getuid() && Date.now() - st.mtimeMs > 3600e3) fs.rmSync(path.join(tdir, d), {recursive: true, force: true}); } catch {}
+}
+const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'jlc-session-'));
+const clean = () => { try { fs.rmSync(tmp, {recursive: true, force: true}); } catch {} };
+process.on('exit', clean);
+// a signal goes on to the child (buy passes it to the recorder, which deletes its own unscanned staging dir); a Ctrl-C reaches the
+// whole group anyway. If this process is SIGKILLed, the recorder sees HIVE_BUY_WATCH_PID gone within a second and stops.
+let child = null;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { if (child) child.kill(sig); else process.exit(130); });
+const run = (cmd, args) => new Promise(res => { child = spawn(cmd, args, {stdio: 'inherit', env: {...process.env, HIVE_BUY_WATCH_PID: String(process.pid), H2_BUY_WATCH_PID: String(process.pid)}});
+  child.on('exit', (code, sig) => { child = null; res(code ?? (sig ? 130 : 1)); }); child.on('error', () => { child = null; res(1); }); });
+fs.chmodSync(tmp, 0o700);
+const sess = path.join(tmp, 'session.json');
+let rc = await run('node', [path.join(here, 'session-export.mjs'), sess]);
+if (rc === 0) rc = await run(CMD, ['buy', ...buyArgs, '--session', sess]);
+process.exit(rc);

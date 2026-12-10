@@ -1,0 +1,4 @@
+__pycache__/
+# a hive's own steps files for its real carts stay local; checkout-steps.example.json shows the shape
+checkout-steps.*.json
+!checkout-steps.example.json
