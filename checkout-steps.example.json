@@ -1,4 +1,5 @@
 {
+  "stock_in": ".main-cart-list:has-text('FILE-NAME')",
   "mask_css": [".address-item", ".break-words"],
   "note": "Selectors up to Submit Order come from the dry walk of 2026-11-24 (it passed, OCR clean, address masked). JLC's checkout is one page in three parts: 1 address, Continue; 2 shipping, Continue; 3 Pay Directly / Review Before Payment, Submit Order. Submit Order CREATES the order (unpaid); the card and any balance show only on the payment page after it (Stripe frames load there). So a dry run ends with place = Submit Order (reads the totals, presses nothing), and a real run clicks Submit Order and then meets the payment page for the first time: its selectors below are guesses until that run.",
   "steps": [
