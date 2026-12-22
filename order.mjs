@@ -39,6 +39,9 @@ if (c.stackup) { await pick('Specify Stackup', 'Yes'); await sleep(3000); await 
   const inDlg = sel => `[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent).flatMap(d=>[...d.querySelectorAll('${sel}')]).filter(x=>x.offsetParent&&x.innerText&&x.innerText.trim()===${JSON.stringify(c.stackup)}).pop()`;
   if (!await realClick(b, inDlg('*'))) await die('stackup not offered: ' + c.stackup); await pause(2000);
   await realClick(b, `[...document.querySelectorAll('.el-dialog button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Confirm').pop()`); await pause(2500);
+  // after Confirm some layups raise a Reminder (actual thickness differs, e.g. 1.654 mm vs 1.6) with No/Yes; Yes keeps the named layup
+  const remind = `[...document.querySelectorAll('.el-dialog,.el-message-box')].filter(d=>d.offsetParent&&/Reminder/.test(d.innerText)&&/thickness/i.test(d.innerText)).flatMap(d=>[...d.querySelectorAll('button')]).filter(x=>x.offsetParent&&x.innerText.trim()==='Yes').pop()`;
+  if (await b.ev(`!!(${remind})`)) { console.log('stackup reminder:', (await b.ev(`([...document.querySelectorAll('.el-dialog,.el-message-box')].filter(d=>d.offsetParent&&/Reminder/.test(d.innerText)).pop()||{}).innerText`)||'').replace(/\s+/g,' ').slice(0,160)); await realClick(b, remind); await pause(2000); }
   if (await b.ev(`[...document.querySelectorAll('.el-dialog')].some(d=>d.offsetParent&&/Layer Stackup/.test(d.innerText))`)) await die('stackup dialog did not close');
   if (!await b.ev(`document.body.innerText.includes(${JSON.stringify(c.stackup)})`)) await die('stackup not shown on the form: ' + c.stackup);
   console.log('stackup', c.stackup); }
@@ -66,7 +69,7 @@ console.log('type', await smt(c.type || 'Standard')); await pause(3500);
 // a type JLC can't build for these board specs stays greyed out and the click does nothing; the quote would then come back as the other type
 const typeState = await b.ev(`(()=>{const e=[...document.querySelectorAll('#smtQuoteRef label,#smtQuoteRef span,#smtQuoteRef div,#smtQuoteRef button')].filter(x=>x.offsetParent&&x.children.length<=2&&x.innerText&&x.innerText.trim()===${JSON.stringify(c.type || 'Standard')}).pop(); if(!e) return 'missing'; for(let r=e,i=0;i<4&&r;i++,r=r.parentElement){ if(r.disabled||r.getAttribute('aria-disabled')==='true'||/(^|[ -])(is-)?disabled/.test(r.className||'')) return 'disabled'; } return 'ok'})()`);
 if (typeState !== 'ok') await die(`PCBA type ${c.type || 'Standard'} is ${typeState} for these board specs (try another Surface Finish or board option)`);
-if (c.side) { console.log('side', await smt(c.side) || await smt(c.side + ' Side')); await pause(3500); }   // Standard shows "Top", Economic "Top Side"
+if (c.side) { const ok = await smt(c.side) || await smt(c.side + ' Side') || await smt(c.side + ' Sides'); console.log('side', ok); if (!ok) await die('assembly side not found: ' + c.side); await pause(3500); }   // Standard shows "Top", Economic "Top Side", both: "Both Sides"
 if (c.pcbaQty) { // the box is either a dropdown or typed; check the page took the number
   const box = `(()=>{const l=[...document.querySelectorAll('#smtQuoteRef *')].filter(x=>x.offsetParent&&x.children.length===0&&x.innerText&&x.innerText.trim()==='PCBA Qty').pop(); let r=l; for(let i=0;i<6&&r;i++){const n=r.querySelector('input'); if(n&&n.offsetParent) return n; const s=r.nextElementSibling&&r.nextElementSibling.querySelector('input'); if(s&&s.offsetParent) return s; r=r.parentElement} return null})()`;
   console.log('pcbaQty box', await b.ev(`(()=>{const e=${box}; return e?e.className+' readonly='+e.readOnly+' value='+e.value:'none'})()`));

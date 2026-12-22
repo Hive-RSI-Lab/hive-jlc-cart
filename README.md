@@ -33,7 +33,7 @@ A lingering Chrome on the profile makes the next run stop with `busy`: find its 
 
 ## order.mjs gotchas
 - `pcbaQty`: PCBA qty is a typed box. One small board was priced at PCB qty 5 for 2 to 5 boards and PCB qty 10 for 6 to 10.
-- `stackup`: Specify Stackup opens a dialog that needs Confirm. Named layups can add a fee (JLC04161H-1080B isn't offered at 1 oz inner; the nearest 1 oz one was +$51.20), so leave it out unless a board needs impedance control.
+- `stackup`: Specify Stackup opens a dialog that needs Confirm. Named layups can add a fee (JLC04161H-1080B isn't offered at 1 oz inner; the nearest 1 oz one was +$51.20), so leave it out unless a board needs impedance control. Some layups raise a Reminder after Confirm (JLC04161H-1080B: actual thickness 1.654 mm, not 1.6); order.mjs answers Yes and logs the text. `side` takes Top, Bottom or Both (JLC's label is "Both Sides"); a side it can't find now stops the run, where it used to quote top only and stall on JLC's both-sides reminder.
 - `remark`: the pencil is hidden under the collapsed Advanced Options.
 - `dnp`: "Project has unselected parts" blocks Next. Only rows named in `dnp` get Do not place; any other shortfall stops the run.
 - Baking Required dialog stops the first Save. The script confirms and saves again. Its fee ($7.94 on LAN8720A) wasn't in the cart total.
