@@ -16,14 +16,16 @@ export const signedIn = async () => ({goto: async () => {}, shot: async () => {}
       const r = run(at); assert.equal(r.status, stop, `${tool} at ${at}: ${r.stdout}${r.stderr}`); assert(!/WENT ON/.test(r.stdout)); }
     for (const at of [page, `${page}?up_spm=Jlcpcb.Loginpage.1003`]) { const r = run(at); assert.equal(r.status, 9, `${tool} at ${at}: ${r.stdout}${r.stderr}`); }
   }
-  // orders.mjs opens a second page, the cart: signed in on the orders and signed out on the cart must save no cart, not even keep an old one.
+  // orders.mjs opens two pages. Signed out on either, it saves nothing from that page and keeps no file of an earlier run.
   fs.writeFileSync(`${dir}/lib.mjs`, `export const sleep = async () => {}, realClick = async () => {}; let page = '';
-export const signedIn = async () => ({goto: async u => { page = /shopcart/.test(u) ? process.env.CART : u; }, shot: async () => {}, close: async () => {}, ev: async q => q === 'location.href' ? page : /^JSON/.test(q) ? '[]' : 'TEXT OF ' + page});\n`);
-  const cart = 'https://cart.jlcpcb.com/shopcart/cart/', out = `${dir}/two`, saved = `${out}/cart.txt`; fs.mkdirSync(out);
-  for (const [at, status] of [[`https://passport.jlcpcb.com/#/login?redirectTo=${cart}`, 2], [cart, 0]]) {
-    fs.writeFileSync(saved, 'OLD CART');
-    const r = spawnSync(process.execPath, [`${dir}/orders.mjs`, out], {env: {HOME: dir, PATH: process.env.PATH, CART: at}, encoding: 'utf8', timeout: 20000});
-    assert.equal(r.status, status, `orders.mjs, cart at ${at}: ${r.stdout}${r.stderr}`);
-    assert.equal(fs.existsSync(saved) ? fs.readFileSync(saved, 'utf8') : null, status ? null : `TEXT OF ${cart}`); }
+export const signedIn = async () => ({goto: async u => { page = /shopcart/.test(u) ? process.env.CART : process.env.ORDERS; }, shot: async () => {}, close: async () => {}, ev: async q => q === 'location.href' ? page : /^JSON/.test(q) ? '[]' : 'TEXT OF ' + page});\n`);
+  const cart = 'https://cart.jlcpcb.com/shopcart/cart/', orders = 'https://jlcpcb.com/user-center/orders/', out = `${dir}/two`, all = ['orders.txt', 'orders.png', 'cart.txt', 'cart.png']; fs.mkdirSync(out);
+  const signIn = u => `https://passport.jlcpcb.com/#/login?redirectTo=${u}`;
+  for (const [o, c, status, left] of [[signIn(orders), cart, 2, []], [orders, signIn(cart), 2, ['orders.txt']], [orders, cart, 0, ['orders.txt', 'cart.txt']]]) {
+    for (const f of all) fs.writeFileSync(`${out}/${f}`, 'OLD');
+    const r = spawnSync(process.execPath, [`${dir}/orders.mjs`, out], {env: {HOME: dir, PATH: process.env.PATH, ORDERS: o, CART: c}, encoding: 'utf8', timeout: 20000});
+    assert.equal(r.status, status, `orders.mjs at ${o}, ${c}: ${r.stdout}${r.stderr}`);
+    assert.deepEqual(all.filter(f => fs.existsSync(`${out}/${f}`)), left);   // the stand-in takes no pictures
+    for (const f of left) assert.match(fs.readFileSync(`${out}/${f}`, 'utf8'), new RegExp(f === 'cart.txt' ? 'shopcart' : 'user-center')); }
   console.log('ok');
 } finally { fs.rmSync(dir, {recursive: true, force: true}); }

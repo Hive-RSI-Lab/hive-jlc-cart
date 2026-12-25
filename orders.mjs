@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import {signedIn, sleep, realClick} from './lib.mjs'; import {signedInUrl} from './signed.mjs';
 const out = process.argv[2] || '.';
 fs.mkdirSync(out, {recursive: true});
+// An earlier run's files go first: if this run stops, an old order list must not read as "no new order", nor an old cart as today's.
+for (const f of ['orders.txt', 'orders.png', 'cart.txt', 'cart.png']) fs.rmSync(`${out}/${f}`, {force: true});
 const b = await signedIn();
 // Stops when JLC sent us to another page (its sign-in page), so that page is never saved as the orders or the cart.
 const must = async (host, path) => { if (signedInUrl(await b.ev('location.href'), host, path)) return;
@@ -26,7 +28,6 @@ for (const id of ids) {
 }
 fs.writeFileSync(`${out}/orders.txt`, text); await b.shot(`${out}/orders.png`);
 console.log(text);
-fs.rmSync(`${out}/cart.txt`, {force: true});   // an older cart must not stand in for this one if we stop here
 await b.goto('https://cart.jlcpcb.com/shopcart/cart/', 12000); await sleep(6000); await must('cart.jlcpcb.com', '/shopcart/cart');
 fs.writeFileSync(`${out}/cart.txt`, await b.ev('document.body.innerText')); await b.shot(`${out}/cart.png`);
 await b.close(); process.exit(0);
