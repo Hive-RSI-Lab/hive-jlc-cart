@@ -3,12 +3,12 @@
 // to OUTDIR (default .) and prints the order rows. Clicks nothing else: never Pay, Cancel or Checkout.
 // The pages show the account holder's details: check a screenshot before posting it.
 import fs from 'node:fs';
-import {signedIn, sleep, realClick} from './lib.mjs';
+import {signedIn, sleep, realClick} from './lib.mjs'; import {signedInUrl} from './signed.mjs';
 const out = process.argv[2] || '.';
 fs.mkdirSync(out, {recursive: true});
 const b = await signedIn();
 await b.goto('https://jlcpcb.com/user-center/orders/', 12000); await sleep(6000);
-if (!/user-center\/orders/.test(await b.ev('location.href'))) { console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); }
+if (!signedInUrl(await b.ev('location.href'), 'jlcpcb.com', '/user-center/orders')) { console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); }
 // "Show All" needs a real mouse click, and opening one order can close another: open them one at a time
 // and keep each order's own block of text.
 const rows = () => b.ev(`(() => { const t = document.body.innerText; const i = t.indexOf('Operation'); return t.slice(i < 0 ? 0 : i + 10).replace(/\\n\\s*\\n/g, '\\n'); })()`);

@@ -4,7 +4,7 @@
 //        node cartrm.mjs --select TEXT --shot out.png   tick each cart item whose row text contains TEXT, so the
 //                                        summary shows its total and shipping estimate, then screenshot the page
 //        --record out.mp4                film the run (any form)
-import {signedIn, sleep, realClick, record} from './lib.mjs';
+import {signedIn, sleep, realClick, record} from './lib.mjs'; import {signedInUrl} from './signed.mjs';
 const di = process.argv.indexOf('--delete'); const target = di > 0 ? process.argv[di + 1] : null;
 const si = process.argv.indexOf('--select'); const select = si > 0 ? process.argv[si + 1] : null;
 const hi = process.argv.indexOf('--shot'); const shotOut = hi > 0 ? process.argv[hi + 1] : null;
@@ -13,7 +13,7 @@ const b = await signedIn();
 const rec = recOut ? record(b, recOut) : null;
 if (rec) await rec.start();
 await b.goto('https://cart.jlcpcb.com/shopcart/cart', 9000);
-if (!/shopcart\/cart/.test(await b.ev('location.href'))) { console.log('STOP not signed in'); await b.close(); process.exit(1); }
+if (!signedInUrl(await b.ev('location.href'), 'cart.jlcpcb.com', '/shopcart/cart')) { console.log('STOP not signed in'); await b.close(); process.exit(1); }
 const body = () => b.ev(`document.body.innerText.replace(/[\\t\\n]+/g,' | ')`);
 console.log('BEFORE', (await body()).slice(0, 2500));
 const icons = `[...document.querySelectorAll('.main-cl-del__fa i.icon-remove_icon')].filter(x=>x.offsetParent)`;   // row icons only: the header has its own trash icon for bulk delete
