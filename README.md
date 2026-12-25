@@ -62,12 +62,12 @@ node orders.mjs OUT/after
 ```
 - `TOTAL` is the approved amount. The steps' `expect` lines are the cart fingerprint. A changed cart, or a page without that total, stops the run before Submit Order: `hive buy cancel` and ask again.
 - The new order is the one in `after` that isn't in `before`; check its items and total. Trust only that list on whether the order was made: a run can stop after Submit Order was pressed. No new order: stop and post the `paypage` shot.
-- With the new order in the list, never do run 1 again, on this approval or a later one: it would make a second order.
+- With the new order in the list, never do run 1 again, on this approval or a later one: it would make a second order. `checkout.mjs` refuses it for the same buy once a run got to Submit Order, and names the note to delete if JLC's list shows no new order. Under a new approval nothing stops you, so look at the list first.
 - The recorder prints a `buy done` line after run 1. Don't run it: nobody has paid yet.
 - Copy `checkout.webm` out of the buy's recordings folder now: run 2 writes over it.
 
-**Run 2, pay that order.** Copy `finish-steps.example.json` to `checkout-steps.NAME-pay.json`, put in the order's number and the approved total, and set the card fields and the pay button from run 1's `paypage` shot. Keep the order of its steps, and put no press between the card and `place`: only `place` checks the exact total. Then `node checkout.mjs pay ID checkout-steps.NAME-pay.json`. If it stops, `hive buy show ID` says where the buy stands:
-- `approved`, card not typed yet: fix the steps and do run 2 again.
-- `approved`, card typed (the recorder refuses another run): nothing was pressed. Cancel the buy, ask again, and do only run 2 on the same order. The same goes for an approval that ran out.
+**Run 2, pay that order.** Copy `finish-steps.example.json` to `checkout-steps.NAME-pay.json`, put in the order's number and the approved total, and set the card fields and the pay button from run 1's `paypage` shot. The shot is a picture: write the selectors from the words on it (labels, placeholders, button text); a wrong guess stops before the card is typed. Keep the order of its steps, and put no press between the card and `place`: only `place` checks the exact total. Then `node checkout.mjs pay ID checkout-steps.NAME-pay.json`. If it stops, `hive buy show ID` says where the buy stands:
+- `approved`, and the run stopped before its `place` step: fix the steps and do run 2 again, also if part of the card was typed.
+- `approved`, and the recorder refuses another run ("buy cancel, then ask again"): it got to `place` and pressed nothing. Cancel the buy, ask again, and do only run 2 on the same order. The same goes for an approval that ran out (`expired`).
 - The total differs: cancel the buy and the order at JLC, and start again from the dry run.
-- Any other status: the order may be paid. The recorder has asked the person to look at the shop; no agent cancels, reruns or closes the buy.
+- Any other status (`check the order`, `ordered, not confirmed`, `checkout started`): the order may be paid. The recorder has asked the person to look at the shop; no agent cancels, reruns or closes the buy.

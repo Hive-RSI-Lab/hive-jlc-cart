@@ -16,13 +16,14 @@ ACTS = ("goto", "click", "check", "uncheck", "fill", "type", "select", "press", 
 
 def submit_steps(walk, total):
     if not re.fullmatch(r"\d+\.\d\d", total): raise ValueError(f"total {total!r}: write it like 12.34")
+    if not isinstance(walk, dict) or not isinstance(walk.get("steps"), list): raise ValueError('the walk must be an object with a "steps" list')
     out = copy.deepcopy(walk); steps = out["steps"]
     if [i for i, s in enumerate(steps) if "place" in s] != [len(steps) - 1] or "Submit Order" not in steps[-1]["place"]:
         raise ValueError("the walk must have one place step, Submit Order, and end there")
     acts = [s for s in steps[:-1] if any(k in s for k in ACTS)]
     if not acts or acts[-1].get("wallet") != "no-card": raise ValueError('the last act before Submit Order must be {"wallet": "no-card"}')
     steps[-1:] = [
-        {"expect": total, "note": "the approved total is on the page"},
+        {"expect": "$" + total, "note": "the approved total is on the page, as JLC writes it: with the $, so a longer number that ends the same doesn't match"},
         {"click": steps[-1]["place"], "note": "makes the order at JLC, unpaid; charges nothing"},
         {"wait": 8000},
         {"shot": "paypage", "note": "JLC's payment page: the second run's steps are written from it"}]
