@@ -32,18 +32,18 @@ if (mode === 'pay') {
   if (!/^https:\/\/jlcpcb\.com\//.test(b.url || '') || !/jlcpcb/i.test(b.merchant || '')) { console.error('checkout: the buy must name JLCPCB with --url https://jlcpcb.com/; this one is ' + (b.merchant || '?') + ' at ' + (b.url || '?')); process.exit(2); }
 }
 if (contact) buyArgs.push('--contact', contact);
+// a run killed with SIGKILL can't delete its session: sweep this user's session dirs older than an hour (no run is that long)
+const tdir = process.env.TMPDIR || os.tmpdir();
+for (const d of fs.readdirSync(tdir)) {
+  if (!d.startsWith('jlc-session-')) continue;
+  try { const st = fs.lstatSync(path.join(tdir, d)); if (st.isDirectory() && st.uid === process.getuid() && Date.now() - st.mtimeMs > 3600e3) fs.rmSync(path.join(tdir, d), {recursive: true, force: true}); } catch {}
+}
 // The ledger can't tell that Submit Order was pressed (it is a click there), so a note per buy does: written before the run that makes the
 // order, taken away only when that run ended by itself without reaching the button. While it stands, that run is refused: it would make a
 // second order.
 if (marker) {
   if (fs.existsSync(marker)) { console.error('checkout: an earlier run of ' + rest[0] + ' got to Submit Order, or was killed before it could say (' + fs.statSync(marker).mtime.toISOString() + '). A second one could make a second order. Look for the new order with orders.mjs and pay that one (README Checkout, run 2). Only if the list has no new order, delete ' + marker + ' and run this again'); process.exit(2); }
   fs.mkdirSync(path.dirname(marker), {recursive: true, mode: 0o700}); fs.writeFileSync(marker, '', {mode: 0o600, flag: 'wx'});
-}
-// a run killed with SIGKILL can't delete its session: sweep this user's session dirs older than an hour (no run is that long)
-const tdir = process.env.TMPDIR || os.tmpdir();
-for (const d of fs.readdirSync(tdir)) {
-  if (!d.startsWith('jlc-session-')) continue;
-  try { const st = fs.lstatSync(path.join(tdir, d)); if (st.isDirectory() && st.uid === process.getuid() && Date.now() - st.mtimeMs > 3600e3) fs.rmSync(path.join(tdir, d), {recursive: true, force: true}); } catch {}
 }
 const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'jlc-session-'));
 const clean = () => { try { fs.rmSync(tmp, {recursive: true, force: true}); } catch {} };
@@ -53,7 +53,7 @@ process.on('exit', clean);
 let child = null, signalled = false, submitted = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { signalled = true; if (child) child.kill(sig); else process.exit(130); });
 const run = (cmd, args) => new Promise(res => { child = spawn(cmd, args, {stdio: ['inherit', marker ? 'pipe' : 'inherit', 'inherit'], env: {...process.env, HIVE_BUY_WATCH_PID: String(process.pid), H2_BUY_WATCH_PID: String(process.pid)}});
-  let tail = ''; child.stdout?.on('data', d => { process.stdout.write(d); tail = (tail + d).slice(-4000); if (/^step \d+: .*\bclick="(?:[^"\\\n]|\\.)*submit order/im.test(tail)) submitted = true; });
+  let tail = ''; child.stdout?.on('data', d => { process.stdout.write(d); tail += d; if (/^step \d+: .*\bclick="(?:[^"\\\n]|\\.)*submit order/im.test(tail)) submitted = true; tail = tail.slice(-4000); });
   child.on('close', (code, sig) => { child = null; if (sig) signalled = true; res(code ?? (sig ? 130 : 1)); }); child.on('error', () => { child = null; res(1); }); });
 fs.chmodSync(tmp, 0o700);
 const sess = path.join(tmp, 'session.json');
