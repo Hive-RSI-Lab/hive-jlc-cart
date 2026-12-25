@@ -2,6 +2,7 @@
 // Exit 0 = signed in, 3 = challenge/captcha/2FA (see screenshot path printed), 1 = other failure.
 import fs from 'node:fs'; import os from 'node:os';
 import {launch, sleep} from './cdp.mjs'; import {CONF, STATE} from './paths.mjs';
+if (process.env.JLC_PROFILE) { console.error("login.mjs: the saved password is the default account's, so it is not typed into the JLC_PROFILE profile: sign that one in from the dashboard"); process.exit(2); }
 const [email, pass] = fs.readFileSync(`${CONF}/secrets/jlcpcb`, 'utf8').trim().split(/\s+/);
 const b = await launch();
 const out = `${STATE}/jlc/shots/`; fs.mkdirSync(out, {recursive: true});

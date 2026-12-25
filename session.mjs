@@ -3,6 +3,7 @@
 // Use when login.mjs hits a reCAPTCHA. Prints only whether the session is signed in.
 import fs from 'node:fs'; import os from 'node:os';
 import {launch} from './cdp.mjs'; import {CONF} from './paths.mjs';
+if (process.env.JLC_PROFILE) { console.error("session.mjs: the pasted cookies are the default account's, so they are not loaded into the JLC_PROFILE profile: sign that one in from the dashboard"); process.exit(2); }
 const f = `${CONF}/secrets/jlcpcb-cookies`;
 const raw = fs.readFileSync(f, 'utf8').trim();
 const b = await launch();
