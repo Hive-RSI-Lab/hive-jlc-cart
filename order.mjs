@@ -4,7 +4,7 @@
 // shipTo (or --ship-to) is the intake's ship-to line; only its country goes into the quote. With none the run stops before Chrome and exits 2 with ASK.
 import fs from 'node:fs';
 import {signedIn, upload, sleep, realClick, record} from './lib.mjs';
-import {resolveShipTo, setCountry, pageCountry} from './shipto.mjs';
+import {resolveShipTo, setCountry, pageCountry} from './shipto.mjs'; import {signedInUrl} from './signed.mjs';
 const c = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const nosave = process.argv.includes('--nosave');
 const si = process.argv.indexOf('--ship-to');
@@ -17,7 +17,7 @@ const rec = recOut ? record(b, recOut) : null;
 const dump = async n => { fs.writeFileSync(`${outDir}/${n}.txt`, (await b.ev('document.body.innerText')).replace(/[\t\n]+/g, ' | ')); await b.shot(`${outDir}/${n}.png`); };
 const pause = ms => sleep(rec ? ms + 600 : ms);   // a beat so each choice shows in the video
 await b.goto('https://cart.jlcpcb.com/quote', 10000);
-if (!/cart\.jlcpcb\.com\/quote/.test(await b.ev('location.href'))) await die('not signed in: redirected to ' + await b.ev('location.href'));
+if (!signedInUrl(await b.ev('location.href'), 'cart.jlcpcb.com', '/quote')) await die('not signed in: redirected to ' + await b.ev('location.href'));
 try { await setCountry(b, shipTo, {sleep}); } catch (e) { await die('ship-to: ' + e.message); }
 if (rec) await rec.start();
 await upload(b, 'input[type=file]', `${c.dir}/${c.gerber}`);
