@@ -9,7 +9,7 @@ try {
   const bad = /passport|login|signin/i;
   const cart = await at('https://cart.jlcpcb.com/shopcart/cart'), orders = cart && await at('https://jlcpcb.com/user-center/orders/');
   if (cart && orders && /(^|\.)jlcpcb\.com$/.test(orders.hostname)) {
-    const signed = cart.hostname === 'cart.jlcpcb.com' && !bad.test(cart.href) && orders.pathname.startsWith('/user-center/') && !bad.test(orders.pathname);
+    const signed = cart.hostname === 'cart.jlcpcb.com' && !bad.test(cart.pathname) && orders.pathname.startsWith('/user-center/') && !bad.test(orders.pathname);
     out.jlc = signed ? 'in' : (bad.test(cart.hostname + cart.pathname) || bad.test(orders.pathname) ? 'out' : 'unknown');
   } else if (orders && bad.test(orders.hostname + orders.pathname)) out.jlc = 'out';
   // LCSC: the cart list is behind sign-in (/authn/)

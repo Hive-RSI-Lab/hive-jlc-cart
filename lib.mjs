@@ -1,21 +1,23 @@
 import fs from 'node:fs'; import os from 'node:os'; import {execFileSync} from 'node:child_process';
 import {launch, sleep} from './cdp.mjs'; import {CONF} from './paths.mjs';
+import {signedInUrl} from './signed.mjs';
 // Import the Cookie header the person pasted (secrets/jlcpcb-cookies) into an open browser. The values never leave Chrome.
 // The old way in: the person now signs the profile in from the dashboard (Settings > Buying > JLCPCB). False if there is no file.
 export async function importCookies(b) {
+  if (process.env.JLC_PROFILE) return false; // another account's profile: the pasted cookies are the default account's
   let raw; try { raw = fs.readFileSync(`${CONF}/secrets/jlcpcb-cookies`, 'utf8').trim(); } catch { return false; }
   for (const kv of raw.split(/;\s*/)) { const i = kv.indexOf('='); if (i < 1) continue;
     await b.cdp('Network.setCookie', {name: kv.slice(0, i), value: kv.slice(i + 1), domain: '.jlcpcb.com', path: '/', secure: true}); }
   return true;
 }
 // The profile's own session first (the dashboard sign-in keeps it there); the pasted header only if the profile is signed out,
-// so a stale paste never writes over a fresh sign-in.
+// so a stale paste never writes over a fresh sign-in. Never into a profile named by JLC_PROFILE: that is another account's.
 export async function signedIn() { const b = await launch(); if (!await isSignedIn(b)) await importCookies(b); return b; }
 // Signed in means the cart page stays on cart.jlcpcb.com (signed out, it bounces to passport.jlcpcb.com).
 export async function isSignedIn(b) {
   await b.goto('https://cart.jlcpcb.com/shopcart/cart', 9000);
   const at = await b.ev('location.href') || '';
-  return /^https:\/\/cart\.jlcpcb\.com\//.test(at) && !/passport|login|signin/i.test(at);
+  return signedInUrl(at, 'cart.jlcpcb.com');
 }
 export async function upload(b, selector, file, nth = 0) {
   const doc = await b.cdp('DOM.getDocument', {depth: -1});
