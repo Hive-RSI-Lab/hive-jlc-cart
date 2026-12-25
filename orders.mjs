@@ -6,9 +6,13 @@ import fs from 'node:fs';
 import {signedIn, sleep, realClick} from './lib.mjs'; import {signedInUrl} from './signed.mjs';
 const out = process.argv[2] || '.';
 fs.mkdirSync(out, {recursive: true});
+// An earlier run's files go first: if this run stops, an old order list must not read as "no new order", nor an old cart as today's.
+for (const f of ['orders.txt', 'orders.png', 'cart.txt', 'cart.png']) fs.rmSync(`${out}/${f}`, {force: true});
 const b = await signedIn();
-await b.goto('https://jlcpcb.com/user-center/orders/', 12000); await sleep(6000);
-if (!signedInUrl(await b.ev('location.href'), 'jlcpcb.com', '/user-center/orders')) { console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); }
+// Stops when JLC sent us to another page (its sign-in page), so that page is never saved as the orders or the cart.
+const must = async (host, path) => { if (signedInUrl(await b.ev('location.href'), host, path)) return;
+  console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); };
+await b.goto('https://jlcpcb.com/user-center/orders/', 12000); await sleep(6000); await must('jlcpcb.com', '/user-center/orders');
 // "Show All" needs a real mouse click, and opening one order can close another: open them one at a time
 // and keep each order's own block of text.
 const rows = () => b.ev(`(() => { const t = document.body.innerText; const i = t.indexOf('Operation'); return t.slice(i < 0 ? 0 : i + 10).replace(/\\n\\s*\\n/g, '\\n'); })()`);
@@ -24,6 +28,6 @@ for (const id of ids) {
 }
 fs.writeFileSync(`${out}/orders.txt`, text); await b.shot(`${out}/orders.png`);
 console.log(text);
-await b.goto('https://cart.jlcpcb.com/shopcart/cart/', 12000); await sleep(6000);
+await b.goto('https://cart.jlcpcb.com/shopcart/cart/', 12000); await sleep(6000); await must('cart.jlcpcb.com', '/shopcart/cart');
 fs.writeFileSync(`${out}/cart.txt`, await b.ev('document.body.innerText')); await b.shot(`${out}/cart.png`);
 await b.close(); process.exit(0);
