@@ -8,7 +8,7 @@ const out = process.argv[2] || '.';
 fs.mkdirSync(out, {recursive: true});
 const b = await signedIn();
 await b.goto('https://jlcpcb.com/user-center/orders/', 12000); await sleep(6000);
-if (!/user-center\/orders/.test(await b.ev('location.href'))) { console.error('signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); }
+if (!/user-center\/orders/.test(await b.ev('location.href'))) { console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); }
 // "Show All" needs a real mouse click, and opening one order can close another: open them one at a time
 // and keep each order's own block of text.
 const rows = () => b.ev(`(() => { const t = document.body.innerText; const i = t.indexOf('Operation'); return t.slice(i < 0 ? 0 : i + 10).replace(/\\n\\s*\\n/g, '\\n'); })()`);
