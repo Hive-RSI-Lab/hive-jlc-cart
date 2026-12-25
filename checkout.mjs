@@ -1,6 +1,7 @@
 // checkout.mjs - JLC checkout through `hive buy record` (or `h2`: HIVE_CMD), signed in with this profile's session (session-export.mjs).
 //   node checkout.mjs dry STEPS.json [--max-total N] [--contact FILE]   practice walk: no card, presses nothing at Place Order
-//   node checkout.mjs pay BUY_ID STEPS.json [--contact FILE]            the real run, after the person approved BUY_ID in Link
+//   node checkout.mjs pay BUY_ID STEPS.json [--contact FILE]            a paid run, after the person approved BUY_ID in Link. Two per buy (README
+//                                                                         "Checkout"): pay_steps.py's file makes the order, unpaid; finish steps pay it
 //   node checkout.mjs requote SHOPS.json [--contact FILE] [--rate CUR=X] `hive buy requote`, signed in: shops marked "session": true get
 //                                                                         the session (a dry run each, no card), the others run as ever
 // The session goes to a fresh mkdtemp dir (mode 700) in $TMPDIR and is deleted when the run ends, on any exit or signal.
@@ -22,6 +23,9 @@ else usage();
 // a real run's host comes from the buy's url: it must be JLCPCB's main site, the same host the dry run walked (a cart. or www. url
 // would stop at JLC's own pages, or read JLC's redirect after the order button as a bank's step)
 if (mode === 'pay') {
+  // the walked file can't pay: the recorder counts its Submit Order as a placed order, so an unlike payment page after it would cost the approval
+  let s; try { s = JSON.parse(fs.readFileSync(rest[1], 'utf8')).steps; if (!Array.isArray(s)) throw 0; } catch { console.error("checkout: can't read the steps in " + rest[1]); process.exit(2); }
+  if (s.some(x => /submit order/i.test(String(x?.place ?? '')))) { console.error("checkout: " + rest[1] + " presses Submit Order as its place step, so it is a dry walk's file. Make the first paid run's file from it: python3 pay_steps.py " + rest[1] + ' --total TOTAL --out FILE'); process.exit(2); }
   let b; try { b = JSON.parse(execFileSync(CMD, ['buy', 'show', rest[0]], {encoding: 'utf8'})); } catch { console.error('checkout: ' + CMD + ' buy show ' + rest[0] + ' failed'); process.exit(2); }
   if (!/^https:\/\/jlcpcb\.com\//.test(b.url || '') || !/jlcpcb/i.test(b.merchant || '')) { console.error('checkout: the buy must name JLCPCB with --url https://jlcpcb.com/; this one is ' + (b.merchant || '?') + ' at ' + (b.url || '?')); process.exit(2); }
 }
