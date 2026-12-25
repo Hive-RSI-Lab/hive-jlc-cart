@@ -1,7 +1,7 @@
 {
   "stock_in": ".main-cart-list:has-text('FILE-NAME')",
   "mask_css": [".address-item", ".break-words"],
-  "note": "Selectors up to Submit Order come from the dry walk of 2026-11-24 (it passed, OCR clean, address masked). JLC's checkout is one page in three parts: 1 address, Continue; 2 shipping, Continue; 3 Pay Directly / Review Before Payment, Submit Order. Submit Order CREATES the order (unpaid); the card and any balance show only on the payment page after it (Stripe frames load there). So a dry run ends with place = Submit Order (reads the totals, presses nothing), and a real run clicks Submit Order and then meets the payment page for the first time: its selectors below are guesses until that run.",
+  "note": "Selectors up to Submit Order come from the dry walk of 2026-11-24 (it passed, OCR clean, address masked). JLC's checkout is one page in three parts: 1 address, Continue; 2 shipping, Continue; 3 Pay Directly / Review Before Payment, Submit Order. Submit Order makes the order, unpaid; the card and any balance show only on the payment page after it. So this file ends at place = Submit Order, which a dry run reads the totals at and never presses. Never pay with this file (checkout.mjs pay refuses it): README Checkout makes the first paid run's file from it with pay_steps.py, and the second run pays from finish-steps.example.json.",
   "steps": [
     {"goto": "https://cart.jlcpcb.com/shopcart/cart", "note": "the cart; the recorder is signed in with session-export's cookies"},
     {"waitFor": "text=FILE-NAME", "note": "the cart's rows load after .cart-checkbox's header box: wait for the item itself"},
@@ -21,10 +21,6 @@
     {"wait": 1500},
     {"wallet": "no-card", "note": "before Submit Order: the Pay Directly page shows no saved card and no balance but 0 (before every checkout; a dry walk checks it too)"},
     {"shot": "checkout"},
-    {"place": "button:has-text('Submit Order')", "note": "DRY RUN ENDS HERE: reads Merchandise Total and Grand Total, presses nothing. A real run makes this a click and goes on below"},
-    {"wallet": "empty", "note": "REAL RUN, payment page (unmapped): stop on any saved card, a balance that isn't 0, or no balance line"},
-    {"place": "button:has-text('Pay')", "note": "REAL RUN (unmapped): --max-total is the approved total and a cent off stops"},
-    {"waitFor": "text=Payment Successful", "note": "a real run must confirm the order after place (exit 2 without it); the wording is a guess until the first real order"},
-    {"shot": "receipt"}
+    {"place": "button:has-text('Submit Order')", "note": "THE WALK ENDS HERE: a dry run reads Merchandise Total and Grand Total and presses nothing. Add no step after it"}
   ]
 }

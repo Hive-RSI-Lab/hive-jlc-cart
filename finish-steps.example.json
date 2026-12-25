@@ -1,0 +1,22 @@
+{
+ "note": "A buy's second paid run (README Checkout, run 2): pays the unpaid order the first run made, from that order's own payment page. No agent has seen JLC's real order history or payment page yet, so every selector here is a guess. Copy it to checkout-steps.NAME-pay.json (git ignores those), put in the order's number (ORDER_NO) and the approved total (TOTAL), and set the card fields and the pay button from the first run's paypage shot. If the card fields sit in a frame, give each its \"in\", in its waitFor too.",
+ "mask_css": [".address-item", ".break-words"],
+ "steps": [
+  {"goto": "https://jlcpcb.com/user-center/orders/", "note": "the order history. An address with the order number in it is refused: 12 digits or more read as a card number"},
+  {"waitFor": "text=ORDER_NO"},
+  {"click": "tr:has-text('ORDER_NO') >> text=/^Pay/", "note": "this order's own row: older unpaid orders may sit beside it. It opens the payment page"},
+  {"waitFor": "#card-number", "note": "the payment page is open"},
+  {"waitFor": "text=ORDER_NO", "note": "and it is this order's"},
+  {"wallet": "empty", "note": "no saved card, and a balance shown as 0"},
+  {"waitFor": "#card-exp"},
+  {"waitFor": "#card-cvc"},
+  {"waitFor": "button.pay-now", "note": "every field, the pay button and the total are looked for before the card is typed. A stop before the place step keeps the approval good for another run; once the run gets to place, the recorder refuses another"},
+  {"expect": "TOTAL"},
+  {"type": "#card-number", "value": "$card.number"},
+  {"type": "#card-exp", "value": "$card.exp"},
+  {"type": "#card-cvc", "value": "$card.cvc"},
+  {"place": "button.pay-now", "note": "the one order button: name it exactly, has-text('Pay') also matches PayPal. Put no other press between the card and this step: only place checks the total"},
+  {"waitFor": "text=Payment Successful", "note": "the order's confirmation"},
+  {"shot": "receipt"}
+ ]
+}
