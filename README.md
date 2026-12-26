@@ -62,6 +62,7 @@ node checkout.mjs pay ID checkout-steps.NAME-submit.json
 node orders.mjs OUT/after
 ```
 - `TOTAL` is the approved amount. The steps' `expect` lines are the cart fingerprint. A changed cart, or a page without that total, stops the run before Submit Order: `hive buy cancel` and ask again.
+- `before` is read once, ahead of `checkout.mjs pay`. A second read would hold the new order too, so `orders.mjs` refuses it (exit 3) while that folder has its list. A new buy gets a new `OUT`.
 - The new order is the one in `after` that isn't in `before`; check its items and total. Trust only that list on whether the order was made: a run can stop after Submit Order was pressed. No new order: stop and post the `paypage` shot.
 - With the new order in the list, never do run 1 again, on this approval or a later one: it would make a second order. `checkout.mjs` refuses it for the same buy once a run got to Submit Order, and names the note to delete if JLC's list shows no new order. Under a new approval nothing stops you, so look at the list first.
 - The recorder prints a `buy done` line after run 1. Don't run it: nobody has paid yet.
