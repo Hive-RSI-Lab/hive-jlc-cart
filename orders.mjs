@@ -8,7 +8,7 @@ const out = process.argv[2] || '.';
 fs.mkdirSync(out, {recursive: true});
 // A `before` folder is the list from ahead of a paid run. Read again after the order was made, it would hold that order, and `after` would show no new one.
 if (path.basename(path.resolve(out)) === 'before' && fs.existsSync(`${out}/orders.txt`)) {
-  console.error(`${out}/orders.txt is already the list from before the order, so it stays as it is. To look now, name another folder (after). If no paid run was started since, delete that file and run this again.`); process.exit(3); }
+  console.error(`${out}/orders.txt is already the list from before the order, so it stays as it is. To look now, name another folder (after). For a new buy, use a new OUT. Delete that file only if \`checkout.mjs pay\` has not been run since, whether or not it paid.`); process.exit(3); }
 // An earlier run's files go first: if this run stops, an old order list must not read as "no new order", nor an old cart as today's.
 for (const f of ['orders.txt', 'orders.png', 'cart.txt', 'cart.png']) fs.rmSync(`${out}/${f}`, {force: true});
 const b = await signedIn();
