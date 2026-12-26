@@ -31,7 +31,7 @@ export const signedIn = async () => ({goto: async u => { page = /shopcart/.test(
   const before = `${dir}/buy/before`, look = (to, cwd) => spawnSync(process.execPath, [`${dir}/orders.mjs`, ...to], {cwd, env: {HOME: dir, PATH: process.env.PATH, ORDERS: orders, CART: cart}, encoding: 'utf8', timeout: 20000});
   fs.mkdirSync(before, {recursive: true}); for (const f of all) fs.writeFileSync(`${before}/${f}`, 'OLD');
   for (const [to, cwd] of [[[before], dir], [[`${before}/`], dir], [['before'], `${dir}/buy`], [[], before]]) {
-    const r = look(to, cwd); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stderr, /already the list from before the order/);
+    const r = look(to, cwd); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stderr, /already the list from before the order/); assert.match(r.stderr, /only if `checkout\.mjs pay` has not been run since/);
     for (const f of all) assert.equal(fs.readFileSync(`${before}/${f}`, 'utf8'), 'OLD'); }
   fs.rmSync(`${before}/orders.txt`); { const r = look([before], dir); assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(fs.readFileSync(`${before}/orders.txt`, 'utf8'), /user-center/); }
   console.log('ok');
