@@ -1,4 +1,4 @@
-// Is the JLC profile signed in? Profile only: never imports the pasted cookies. Read-only: opens two pages, clicks nothing.
+// Is the JLC profile signed in? Read-only: opens two pages, clicks nothing.
 // Prints one JSON line with yes/no and the paths it landed on (no page text, no cookies, no account details): exit 0 signed, 3 not.
 // Two pages, because the cart alone could show to a signed-out visitor: the order history must stay on jlcpcb.com too.
 // Usage: node status.mjs [--log FILE]  (--log appends {"t", "signed"} so the session's lifetime can be measured)

@@ -2,7 +2,7 @@
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import {CONF} from './paths.mjs';
+import {CONF, INDOORS} from './paths.mjs';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const PROFILE = process.env.JLC_PROFILE || `${CONF}/jlc-profile`;
 // Chrome talks over a debug pipe, not a port: on a loopback port any account on the machine could attach and read the signed-in
@@ -14,8 +14,8 @@ export async function launch({headless = true} = {}) {
   if (owner) { let alive = false; try { process.kill(owner, 0); alive = true; } catch {}
     if (alive) throw Error('busy: another Chrome is using the JLC profile (a dashboard sign-in or another run); try again when it ends'); }
   const ch = spawn('google-chrome', [headless ? '--headless=new' : '', '--no-sandbox', '--disable-gpu', '--window-size=1400,1000',
-    '--disable-blink-features=AutomationControlled', '--remote-debugging-pipe', `--user-data-dir=${PROFILE}`, 'about:blank'].filter(Boolean),
-    {stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});
+    '--disable-blink-features=AutomationControlled', '--remote-debugging-pipe', `--user-data-dir=${PROFILE}`, ...INDOORS.args(PROFILE), 'about:blank'].filter(Boolean),
+    {stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], env: {...process.env, ...INDOORS.env(PROFILE)}});
   const [, , , toChrome, fromChrome] = ch.stdio;
   let id = 0, rest = Buffer.alloc(0), sid = null; const pend = {}; const handlers = [];
   const gone = () => { for (const k in pend) { pend[k]({error: 'Chrome exited'}); delete pend[k]; } };

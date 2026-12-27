@@ -31,8 +31,13 @@ export const signedIn = async () => ({goto: async u => { page = /shopcart/.test(
   const before = `${dir}/buy/before`, look = (to, cwd) => spawnSync(process.execPath, [`${dir}/orders.mjs`, ...to], {cwd, env: {HOME: dir, PATH: process.env.PATH, ORDERS: orders, CART: cart}, encoding: 'utf8', timeout: 20000});
   fs.mkdirSync(before, {recursive: true}); for (const f of all) fs.writeFileSync(`${before}/${f}`, 'OLD');
   for (const [to, cwd] of [[[before], dir], [[`${before}/`], dir], [['before'], `${dir}/buy`], [[], before]]) {
-    const r = look(to, cwd); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stderr, /already the list from before the order/); assert.match(r.stderr, /only if `checkout\.mjs pay` has not been run since/);
+    const r = look(to, cwd); assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stderr, /already the list from before the order/); assert.match(r.stderr, /only if no order was made since/);
     for (const f of all) assert.equal(fs.readFileSync(`${before}/${f}`, 'utf8'), 'OLD'); }
   fs.rmSync(`${before}/orders.txt`); { const r = look([before], dir); assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(fs.readFileSync(`${before}/orders.txt`, 'utf8'), /user-center/); }
+  // cartrm.mjs on a cart page that never finishes loading ("All (0)", "Loading...") or shows nothing: it stops, and never reads that as a cart with no such row.
+  for (const text of ['All (0)\nLoading...', '']) {
+    fs.writeFileSync(`${dir}/lib.mjs`, `export const sleep = async () => {}, realClick = async () => {}, record = () => null;
+export const signedIn = async () => ({goto: async () => {}, close: async () => {}, ev: async q => q === 'location.href' ? 'https://cart.jlcpcb.com/shopcart/cart' : q.endsWith('.length') ? 0 : ${JSON.stringify(text)}});\n`);
+    const r = spawnSync(process.execPath, [`${dir}/cartrm.mjs`, '--delete', 'x'], {env: {HOME: dir, PATH: process.env.PATH}, encoding: 'utf8', timeout: 20000}); assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, /STOP the cart did not load/); }
   console.log('ok');
 } finally { fs.rmSync(dir, {recursive: true, force: true}); }

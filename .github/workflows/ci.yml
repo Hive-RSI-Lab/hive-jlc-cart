@@ -1,7 +1,7 @@
 name: ci
 # jlc-cart's own tests on GitHub's standard hosted runner of a public repository (free, no minute cap).
 # The module train releases a commit only when this check is green. They are offline: no JLCPCB or
-# LCSC page is opened, and the checkout tests stop before Chrome starts.
+# LCSC page is opened. The cart tests start the runner's Chrome on a stand-in shop on 127.0.0.1.
 on:
   push:
     branches: [main]
@@ -29,7 +29,7 @@ jobs:
       - name: tests
         shell: bash
         run: |
-          { python3 -m unittest discover -s tests -p 'test_*.py' -v && node --test tests/*.mjs; } 2>&1 | tee "$RUNNER_TEMP/check.log"
+          { python3 -m unittest discover -s tests -p 'test_*.py' -v && node --test tests/test_*.mjs; } 2>&1 | tee "$RUNNER_TEMP/check.log"
           test "${PIPESTATUS[0]}" = 0
       - name: name the failing cases
         if: failure()

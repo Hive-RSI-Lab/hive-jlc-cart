@@ -15,6 +15,12 @@ if (rec) await rec.start();
 await b.goto('https://cart.jlcpcb.com/shopcart/cart', 9000);
 if (!signedInUrl(await b.ev('location.href'), 'cart.jlcpcb.com', '/shopcart/cart')) { console.log('STOP not signed in'); await b.close(); process.exit(1); }
 const body = () => b.ev(`document.body.innerText.replace(/[\\t\\n]+/g,' | ')`);
+// A cart that is still loading shows "All (0)" and "Loading...": no row matches there, and that isn't an empty cart.
+const loaded = async () => {
+  for (let i = 0; i < 60; i++) { const t = await b.ev(`document.body?.innerText||''`).catch(() => '') || ''; if (/All \(\d+\)/.test(t) && !/Loading\.\.\./.test(t)) return; await sleep(500); }
+  console.log('STOP the cart did not load'); await b.close(); process.exit(1);
+};
+await loaded();
 console.log('BEFORE', (await body()).slice(0, 2500));
 const icons = `[...document.querySelectorAll('.main-cl-del__fa i.icon-remove_icon')].filter(x=>x.offsetParent)`;   // row icons only: the header has its own trash icon for bulk delete
 console.log('trash icons', await b.ev(`${icons}.length`));
@@ -28,7 +34,7 @@ for (let n = 0; target && n < 10; n++) {
   const ok = await realClick(b, yes); console.log('confirm', ok);
   if (!ok) { console.log('STOP no confirm button'); if (rec) console.log(await rec.stop()); await b.close(); process.exit(1); }
   await sleep(6000);
-  await b.goto('https://cart.jlcpcb.com/shopcart/cart', 8000);
+  await b.goto('https://cart.jlcpcb.com/shopcart/cart', 8000); await loaded();
 }
 console.log('AFTER', (await body()).slice(0, 2500));
 if (select) {
