@@ -1,4 +1,6 @@
 # jlc-cart
+A module for [the Hive](https://github.com/ihsan-sa/hive), open-source software that runs a team of AI agents on your own computer.
+
 Headless-Chrome (CDP, node 22) tools for the hive's JLCPCB account. No tool here opens checkout or pays: the person pays on JLCPCB's own page. Config and secrets live in `~/.config/hive/` and state in `~/.hive/` (`~/.config/h2/` and `~/.h2/` on a hive that has only those; `paths.mjs`). Commands say `hive`; the module runs the hive's own command name (`hive` or `h2`, or `HIVE_CMD`).
 - `price.mjs`  public-form PCB-only price, no login (works). 2L HASL 1.6mm, any size/qty list.
 - `login.mjs`  signs in with ~/.config/hive/secrets/jlcpcb ("email password"). From a server's IP JLC shows a reCAPTCHA on a fresh login: it stops there (not bypassed).
