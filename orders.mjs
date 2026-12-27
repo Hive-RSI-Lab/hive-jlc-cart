@@ -6,15 +6,15 @@ import fs from 'node:fs'; import path from 'node:path';
 import {signedIn, sleep, realClick} from './lib.mjs'; import {signedInUrl} from './signed.mjs';
 const out = process.argv[2] || '.';
 fs.mkdirSync(out, {recursive: true});
-// A `before` folder is the list from ahead of a paid run. Read again after the order was made, it would hold that order, and `after` would show no new one.
+// A `before` folder is the list from ahead of an order. Read again after the order was made, it would hold that order, and `after` would show no new one.
 if (path.basename(path.resolve(out)) === 'before' && fs.existsSync(`${out}/orders.txt`)) {
-  console.error(`${out}/orders.txt is already the list from before the order, so it stays as it is. To look now, name another folder (after). For a new buy, use a new OUT. Delete that file only if \`checkout.mjs pay\` has not been run since, whether or not it paid.`); process.exit(3); }
+  console.error(`${out}/orders.txt is already the list from before the order, so it stays as it is. To look now, name another folder (after). For a new buy, use a new OUT. Delete that file only if no order was made since, paid or not.`); process.exit(3); }
 // An earlier run's files go first: if this run stops, an old order list must not read as "no new order", nor an old cart as today's.
 for (const f of ['orders.txt', 'orders.png', 'cart.txt', 'cart.png']) fs.rmSync(`${out}/${f}`, {force: true});
 const b = await signedIn();
 // Stops when JLC sent us to another page (its sign-in page), so that page is never saved as the orders or the cart.
 const must = async (host, path) => { if (signedInUrl(await b.ev('location.href'), host, path)) return;
-  console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: fresh cookies needed (see session.mjs)'); await b.close(); process.exit(2); };
+  console.error(process.env.JLC_PROFILE ? 'signed out: sign the JLC_PROFILE profile in from the dashboard' : 'signed out: sign in to JLCPCB from the dashboard (Settings > Purchases)'); await b.close(); process.exit(2); };
 await b.goto('https://jlcpcb.com/user-center/orders/', 12000); await sleep(6000); await must('jlcpcb.com', '/user-center/orders');
 // "Show All" needs a real mouse click, and opening one order can close another: open them one at a time
 // and keep each order's own block of text.
