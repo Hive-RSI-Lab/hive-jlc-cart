@@ -39,6 +39,8 @@ const GOOD = {
   'picks: what clears the layup goes before it, and a row the price list repeats': [{...FOUR, config: {stackup: 'JLC04161H-7628', picks: [['Press-Fit Hole', 'Yes'], ['Outer Copper Weight', '2 oz'], ['PCB Thickness', '1.2mm']]}}, {...LAYUP, pressFit: 'Yes', outer: '2 oz', thickness: '1.2mm'}],
   'the remark goes to the board, not to the assembly\'s own box': [{flaw: 'other remark', config: {remark: 'Please keep U1 as drawn.'}}, {remark: 'Please keep U1 as drawn.'}],
   'parts that need baking': [{flaw: 'baking'}, {bake: true}],
+  'parts that need baking, and its Confirm saves by itself': [{flaw: 'baking saves'}, {bake: true}],
+  'parts that need baking, its Confirm saves, and the page takes its time to move on': [{flaw: 'baking slow'}, {bake: true}],
   'a part with a special fee, ticked': [{flaw: 'difficult', config: {tick: ['R1']}}, {}],
   'a part with a special fee on the back, ticked': [{flaw: 'difficult', config: {tick: ['R1'], side: 'Both'}}, {side: 'Both Sides'}],
   'a part to tick that is ticked already': [{config: {tick: ['C2']}}, {}],
@@ -119,12 +121,20 @@ const STOPS = {
   'a note over the drawing that asks for something': [{flaw: 'note asks'}, /^NEXT: something covers it: Footprints and models of C1525/],
   'a note over the drawing with a box to tick': [{flaw: 'note box'}, /^NEXT: something covers it: Footprints and models of C1525/],
   'a note over the drawing with a link': [{flaw: 'note link'}, /^NEXT: something covers it: Footprints and models of C1525/],
+  'an offer to pay on top of the question about baking': [{flaw: 'baking pay'}, /^SAVE TO CART: the shop says something new: "Baking Required.* ## Pay now and save 5% Confirm"\. Nothing was sent to the cart\.$/],
+  'the question about baking, asked again': [{flaw: 'baking twice'}, /^SAVE TO CART: the shop says something new: "Baking Required.*"\. Nothing was sent to the cart\.$/],
+  'a save that does nothing': [{flaw: 'stuck'}, /^SAVE TO CART: pressed, but the page did not move on\. Nothing was sent to the cart\.$/],
+  'a small dialog beside the save': [{flaw: 'small dialog'}, /^SAVE TO CART: the shop says something new: "C1525 is out of stock and will be replaced\. By saving you agree\."\. Nothing was sent to the cart\.$/],
   'a description it does not have': [{config: {desc: ['Research', 'Toys']}}, /^no description option Toys/],
 };
 test('everything else stops with nothing in the cart', {timeout: 420e3}, async () => {
   const wrong = []; await lanes(Object.entries(STOPS), async ([name, [what, says]]) => { const {status, out, s, stop} = await run(what);
     try { assert.equal(status, 1); assert.match(stop || '', says); assert.equal(s.added.length, 0); } catch (e) { wrong.push(`${name}: ${e.message}\n${out}`); } });
   assert.deepEqual(wrong, [], wrong.join('\n'));
+});
+test('an offer to pay after the save is not answered, and the run says the order is in the cart', {timeout: 60e3}, async () => {
+  const {status, out, s, stop} = await run({flaw: 'afterwards'}); assert.equal(status, 1, out); assert.equal(s.added.length, 1);
+  assert.match(stop || '', /^SAVE TO CART: the shop says something new: "Pay now and save 5% Confirm"\. The order was sent to the cart: look there before you run this again\.$/, out);
 });
 test('without a stand-in it opens no browser', async () => {
   const ch = spawn(process.execPath, [`${CODE}/order.mjs`, `${T}/none.json`], {stdio: ['ignore', 'pipe', 'pipe'], env: {HOME: T, PATH: process.env.PATH, STAND_IN: '{}'}}); let out = ''; ch.stderr.on('data', d => { out += d; });

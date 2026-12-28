@@ -190,14 +190,21 @@ if (!squash(await b.ev(`${descIn}.value`)).includes(squash(desc[desc.length - 1]
 // An open description list covers SAVE TO CART, and a click there picks a list entry instead of saving. Only click once the button itself is on top.
 const saveBtn = `document.querySelector('button.save-to-cart')`;
 const onTop = () => b.ev(`(()=>{const e=${saveBtn}; if(!e) return false; e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); const t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2); return !!t&&e.contains(t)})()`);
-await sleep(1000); if (!await onTop()) { await b.ev(`document.body.click()`); await sleep(1500); }
-if (!await onTop()) await die('something still covers SAVE TO CART');
-const urlBefore = await b.ev('location.href');
-console.log('save', await realClick(b, saveBtn));
-// JLC stops the save for parts it must bake first (it names them and the cost); the only way forward is its Confirm, and the cost lands on the item.
-for (let i = 0; i < 30 && (await b.ev('location.href')) === urlBefore; i++) { await sleep(1000);
-  const bake = await b.ev(`[...document.querySelectorAll('.el-dialog,.el-message-box')].filter(d=>d.offsetParent&&/Baking Required/.test(d.innerText)).map(d=>d.innerText.replace(/\\s*\\n+\\s*/g,' | ')).join('')`);
-  if (bake) { console.log('baking', bake.slice(0, 300)); await pause(1500); await realClick(b, `[...document.querySelectorAll('.el-dialog button,.el-message-box button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Confirm').pop()`); await sleep(2500); if ((await b.ev('location.href')) === urlBefore) console.log('save again', await realClick(b, saveBtn)); } }
+// From here the run can put something in the cart. `posts` counts what the page sent there, so that a stop can say whether to look in the cart first.
+let posts = 0; b.on(({method, params: p}) => { if (method === 'Network.requestWillBeSent' && p.request.method === 'POST' && /\/addCart(\?|$)/.test(p.request.url)) posts++; }); await b.cdp('Network.enable', {});
+const quoteUrl = await b.ev('location.href'), here = async () => await b.ev('location.href') === quoteUrl, says = () => ev(`dialogs().map(T).join(' ## ')`);
+const unsaved = async why => die(`SAVE TO CART: ${why}. ${posts ? 'The order was sent to the cart: look there before you run this again.' : 'Nothing was sent to the cart.'}`);
+const news = async () => unsaved(`the shop says something new: "${(await says()).slice(0, 600)}"`);
+const save = async () => { await sleep(1000); if (await says()) await news(); if (!await onTop()) { await b.ev(`document.body.click()`); await sleep(1500); } if (!await onTop()) await unsaved('something still covers it'); console.log('save', await realClick(b, saveBtn)); };
+await save();
+// JLC stops the save for parts it must bake first (it names them and the cost); the only way forward is its Confirm, and the cost lands on the item. It asks that once. Whatever else it asks is not for this script to answer.
+for (let i = 0, baked = false; i < 60 && await here(); i++) { await sleep(1000); if (!await says() || !await here()) continue;
+  if (baked || !await ev(`dialogs().length===1&&T(dialogs()[0]).includes('Baking Required')`)) await news();
+  baked = true; console.log('baking', (await says()).slice(0, 300)); await pause(1500); const sent = posts; step = 'Baking Required'; await press(`buttons('Confirm','Baking Required')`);
+  // Its Confirm may save by itself, and the page moves on only once that is done: a second press would put the order in twice. So only when Confirm sent nothing.
+  for (let k = 0; k < 10 && posts === sent && await here(); k++) await sleep(1000);
+  if (posts === sent && await here()) await save(); }
+if (await here()) await unsaved('pressed, but the page did not move on');
 console.log('after save', await b.ev('location.href'));
 await sleep(3000); await dump('afterSave');
 console.log('msg', await b.ev(`[...document.querySelectorAll('.el-message,.el-notification,.el-message-box,.el-dialog')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,400)).join(' ## ')`));
