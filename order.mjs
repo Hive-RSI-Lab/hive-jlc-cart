@@ -1,14 +1,17 @@
 // order.mjs - any board into the JLC cart, driven by a JSON config. Never opens checkout, never pays.
 // Usage: node order.mjs CONFIG.json [--ship-to 'Germany (Bavaria)'] [--nosave] [--record out.mp4] [--probe DESIGNATOR] [--probe-all WORD,WORD]
-// Config: {dir, shipTo, gerber, bom, cpl, qty, pcbaQty, type, side, finish, inner, via, minVia, stackup, remark, dnp:[row designators JLC may drop], desc:[l1,l2]}. All paths relative to dir.
+// Config: {dir, shipTo, gerber, bom, cpl, qty, pcbaQty, type, side, finish, inner, via, minVia, picks:[[row label, option]], stackup, remark, dnp:[row designators JLC may drop], tick:[designators whose special fee is accepted], agree:[[words of a question the shop asks, the whole sentence at its box]], desc:[l1,l2]}. All paths relative to dir.
 // shipTo (or --ship-to) is the intake's ship-to line; only its country goes into the quote. With none the run stops before Chrome and exits 2 with ASK.
 import fs from 'node:fs';
 import {signedIn, upload, sleep, realClick, record} from './lib.mjs';
 import {resolveShipTo, setCountry, pageCountry} from './shipto.mjs'; import {signedInUrl} from './signed.mjs';
+import {PCB, LIB, choice, taken, middle, layupDialog, besides, THICKNESS, smallDifference} from './form.mjs';
 const c = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const nosave = process.argv.includes('--nosave');
 const si = process.argv.indexOf('--ship-to');
 let shipTo; try { shipTo = resolveShipTo(si > 0 ? process.argv[si + 1] : c.shipTo); } catch (e) { if (!e.ask) throw e; console.log('ASK', e.message); process.exit(2); }
+if ((c.remark || '').length > 200) { console.log(`STOP PCB Remark: the shop's box holds 200 characters and this note has ${c.remark.length}. Shorten it.`); process.exit(1); }   // core/cartpack.py has the same limit for order cards
+if (c.agree && !(Array.isArray(c.agree) && c.agree.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string' && x.trim())))) { console.log('STOP agree: write it as pairs, [["RP2350", "I have read the design guide."]]'); process.exit(1); }
 const ri = process.argv.indexOf('--record'); const recOut = ri > 0 ? process.argv[ri + 1] : null;
 const outDir = c.dir + '/run'; fs.mkdirSync(outDir, {recursive: true});
 const b = await signedIn();
@@ -24,75 +27,81 @@ await upload(b, 'input[type=file]', `${c.dir}/${c.gerber}`);
 let up = false;
 for (let i = 0; i < 60 && !up; i++) { await sleep(3000); up = await b.ev(`!/Uploading your files/.test(document.body.innerText) && /Detected \\d+ layer/.test(document.body.innerText)`); }
 if (!up) await die('gerber upload did not finish');
-console.log(await b.ev(`document.body.innerText.match(/Detected[^\\n]*/)[0]`));
+const found = await b.ev(`document.body.innerText.match(/Detected \\d+ layer[^\\n]*/)[0]`), layers = found.match(/\d+/)[0]; console.log(found);
+if (await realClick(b, `[...document.querySelectorAll('button,div,span')].filter(x=>x.offsetParent&&x.children.length===0&&x.innerText&&x.innerText.trim()==='Reject All').pop()`)) { console.log('cookie notice: Reject All'); await sleep(1500); }   // it covers option rows and takes their clicks
 await sleep(8000);
-// pick(rowLabel, optionPrefix): click the option in the form row whose label is exactly rowLabel; returns the option's class so the choice can be checked
-const pick = async (label, opt) => { const row = `(()=>{const l=[...document.querySelectorAll('div,span,label')].filter(x=>x.offsetParent&&x.innerText&&x.innerText.trim()===${JSON.stringify(label)}).pop(); if(!l) return null; let r=l; for(let i=0;i<6&&r;i++){r=r.parentElement; const o=[...r.querySelectorAll('div,span,label,button')].filter(x=>x.offsetParent&&x!==l&&x.children.length<=2&&x.innerText&&x.innerText.trim().startsWith(${JSON.stringify(opt)})); if(o.length) return o.pop();} return null})()`;
-  const ok = await realClick(b, row); await pause(2500);
-  const cls = ok ? await b.ev(`(()=>{const e=${row}; if(!e) return ''; const blue=x=>/rgb\\(\\s*(0|2\\d|3\\d|4\\d|5\\d)\\s*,\\s*\\d+\\s*,\\s*2[0-9]{2}/.test(getComputedStyle(x).color+getComputedStyle(x).borderColor); return (blue(e)||blue(e.parentElement))?'selected':'NOT-BLUE '+e.className})()`) : 'NOT FOUND';
-  console.log('pick', label, '=', opt, ':', cls); return ok; };
-if (c.qty) { await b.ev(`document.querySelector('.qtySelect').click()`); await pause(1000);
-  await b.ev(`(()=>{const e=[...document.querySelectorAll('.qty-select-list li, .qty-select-list li *')].filter(x=>x.innerText&&x.innerText.trim()===${JSON.stringify(String(c.qty))}).pop(); if(e) e.click()})()`); await pause(2500); }
-if (c.finish) await pick('Surface Finish', c.finish);
-if (c.inner) await pick('Inner Copper Weight', c.inner);
-if (c.stackup) { await pick('Specify Stackup', 'Yes'); await sleep(3000); await dump('stackup');   // Yes opens a modal; it blocks the page until Confirm
-  const inDlg = sel => `[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent).flatMap(d=>[...d.querySelectorAll('${sel}')]).filter(x=>x.offsetParent&&x.innerText&&x.innerText.trim()===${JSON.stringify(c.stackup)}).pop()`;
-  if (!await realClick(b, inDlg('*'))) await die('stackup not offered: ' + c.stackup); await pause(2000);
-  await realClick(b, `[...document.querySelectorAll('.el-dialog button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Confirm').pop()`); await pause(2500);
-  // after Confirm some layups raise a Reminder (actual thickness differs, e.g. 1.654 mm vs 1.6) with No/Yes; Yes keeps the named layup
-  const remind = `[...document.querySelectorAll('.el-dialog,.el-message-box')].filter(d=>d.offsetParent&&/Reminder/.test(d.innerText)&&/thickness/i.test(d.innerText)).flatMap(d=>[...d.querySelectorAll('button')]).filter(x=>x.offsetParent&&x.innerText.trim()==='Yes').pop()`;
-  if (await b.ev(`!!(${remind})`)) { console.log('stackup reminder:', (await b.ev(`([...document.querySelectorAll('.el-dialog,.el-message-box')].filter(d=>d.offsetParent&&/Reminder/.test(d.innerText)).pop()||{}).innerText`)||'').replace(/\s+/g,' ').slice(0,160)); await realClick(b, remind); await pause(2000); }
-  if (await b.ev(`[...document.querySelectorAll('.el-dialog')].some(d=>d.offsetParent&&/Layer Stackup/.test(d.innerText))`)) await die('stackup dialog did not close');
-  if (!await b.ev(`document.body.innerText.includes(${JSON.stringify(c.stackup)})`)) await die('stackup not shown on the form: ' + c.stackup);
-  console.log('stackup', c.stackup); }
-if (c.via) await pick('Via Covering', c.via);
-if (c.minVia) await pick('Min via hole size/diameter', c.minVia);
-if (c.remark) {   // PCB Remark sits under Advanced Options, collapsed; its pencil image opens a box
-  const remarkIcon = `[...document.querySelectorAll('span')].filter(x=>x.children.length==0&&x.offsetParent&&x.textContent.trim()==='PCB Remark').map(x=>x.parentElement.querySelector('img')).pop()`;
-  if (!await b.ev(`!!(${remarkIcon})`)) { await realClick(b, `[...document.querySelectorAll('.collapse-options__title')].find(x=>/Advanced Options/i.test(x.textContent))`); await pause(2000); }
-  if (!await realClick(b, remarkIcon)) await die('no PCB Remark pencil'); await pause(1500);
-  const box = `[...document.querySelectorAll('textarea')].filter(x=>x.offsetParent).pop()`;
-  if (!await b.ev(`!!(${box})`)) await die('no remark box');
-  await b.ev(`(()=>{const t=${box}; t.focus(); t.select()})()`);
-  await b.cdp('Input.insertText', {text: c.remark}); await pause(1500);
-  const got = await b.ev(`(${box}).value`); console.log('remark text', got.slice(0, 60));
-  if (got !== c.remark) await die('remark did not stick');
-  console.log('remark dialog', await b.ev(`[...document.querySelectorAll('.el-dialog')].filter(d=>d.offsetParent).map(d=>d.innerText.replace(/\n+/g,' | ').slice(0,300)).join(' ## ')`));
-  await realClick(b, `[...document.querySelectorAll('.el-dialog button,button.el-button')].filter(e=>e.offsetParent&&/^(OK|Confirm|Save)$/i.test(e.innerText.trim())).pop()`); await pause(1500); }
+// ---- the form. Each choice is pressed, then looked at, and all of them are looked at again at the end. One that isn't there, is greyed out or doesn't show as taken stops the run.
+const q = JSON.stringify, ev = js => b.ev(`(()=>{${LIB} return (${js})})()`), SMT = `(document.querySelector('#smtQuoteRef')||document.createElement('i'))`;
+const until = async (js, tries = 40) => { for (let i = 0; ; i++) { const v = await ev(js); if (v || i >= tries) return v; await sleep(250); } };
+const still = async js => { for (let i = 0, n = 0, was; i < 80; i++) { const v = await ev(js); n = v && v === was ? n + 1 : 0; was = v; if (n >= 8) return v; await sleep(250); } };   // what `js` gives once it has been the same for 2 s
+const mouse = (type, x, y) => b.cdp('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1});
+const away = async () => { await mouse('mouseMoved', 1, 1); await sleep(100); };   // a colour that is only there under the mouse is no choice
+const made = []; let step = '';   // made: every choice so far, as [its name, what must be true in the page]
+const press = async (js, must = true) => {
+  for (let i = 0; i < 60; i++) { const p = await ev(middle(js)); if (!p) { await sleep(250); continue; }
+    await mouse('mouseMoved', ...p); await sleep(120); const now = await ev(middle(js));
+    if (now && Math.abs(now[0] - p[0]) < 1 && Math.abs(now[1] - p[1]) < 1) { await mouse('mousePressed', ...now); await mouse('mouseReleased', ...now); await pause(1500); return true; } }
+  if (must) await die(`${step}: ${await ev(`(()=>{const a=${js}; return !a.length?'not on the page':a.length>1?a.length+' choices fit: '+a.map(T).join(' / '):off(a[0])?'greyed out for these board specs (try another Surface Finish or board option)':'something covers it: '+dialogs().map(T).join(' / ').slice(0,300)})()`)}`);
+  return false; };
+const holds = async js => { await away(); if (!await until(js)) await die(`${step}: pressed, but the form does not show it as taken`); made.push([step, js]); console.log('took', step); };
+// The row by its whole label, the choice by its whole name; if no choice has that name, the one that starts with it.
+const pick = async (label, names, inside = PCB, loose = true) => { step = `${label} = ${names[0]}`; const js = choice(label, names, inside, loose); await press(js); await holds(taken(js)); };
+if (!await until(`!!document.querySelector('.home-orderadd-pcb')`)) await die('the board half of the form is not where form.mjs looks for it (.home-orderadd-pcb)');
+if (c.qty) { step = `PCB Qty = ${c.qty}`; await press(`all('.qtySelect')`); await press(`all('.qty-select-list li').filter(e=>T(e)===${q(String(c.qty))})`);
+  await holds(`all('.qtySelect').some(e=>[T(e),e.value,...all('input',e).map(i=>i.value)].includes(${q(String(c.qty))}))`); }
+// picks: any other row of the form, by its label: [["Gold Fingers", "Yes"]]. The thickness and the outer copper go before the layup, because changing them clears it.
+const first = ['PCB Thickness', 'Outer Copper Weight'], picks = c.picks || [];
+for (const [label, opt] of picks) if (first.includes(label)) await pick(label, [opt]);
+if (c.finish) await pick('Surface Finish', [c.finish]);
+if (c.inner) await pick('Inner Copper Weight', [c.inner]);
+if (c.stackup) { await pick('Specify Stackup', ['Yes']); step = `Layer Stackup = ${c.stackup}`;
+  // Yes offers the layups in a dialog for some boards and in a row of the form for others. After the dialog the form shows the layup's name.
+  const LAY = layupDialog(layers), asks = besides(LAY), own = `${LAY}.flatMap(d=>leaf(${q(c.stackup)},d))`, inRow = choice('Layer Stackup', [c.stackup]), ROW = `row('Layer Stackup',${PCB})`;
+  const at = await still(`${LAY}.length===1?'dialog':dialogs().length?'':${ROW}?'row':''`); await dump('stackup');
+  if (!at) await die(`${step}: the form offers no layups (run/stackup.png)`);
+  await press(at === 'dialog' ? own : inRow);
+  if (at === 'dialog') { await away(); if (!await until(`${own}.length===1&&dark(${own}[0])`)) await die(`${step}: pressed, but the dialog does not show it as taken`);
+    await press(`buttons('Confirm','Layer Stackup')`); }
+  const shown = at === 'dialog' ? `(${ROW}?${taken(inRow)}:leaf(${q(c.stackup)},${PCB}).length===1)` : taken(inRow);
+  await away(); const then = await still(`${asks}.length?'asks':!${LAY}.length&&${shown}?'taken':''`); if (then) await dump('stackup-' + then);
+  if (then === 'asks') {   // the shop asks when a layup comes out thicker or thinner than the form says; Yes keeps it, and is right for a small difference only
+    const text = await ev(`${asks}.map(T).join(' ')`), mm = await ev(THICKNESS); console.log('stackup reminder:', text.slice(0, 300));
+    if (!mm || !smallDifference(text, mm)) await die(`${step}: the form is set to ${mm || '?'} mm and the shop asks: ${text.slice(0, 300)}`);
+    await press(`buttons('Yes','thickness')`); if (!await until('!dialogs().length')) await die(`${step}: answered Yes, but a dialog is still open: ${await ev(`dialogs().map(T).join(' / ').slice(0,300)`)}`); }
+  else if (await ev(`${LAY}.length`)) await die(`${step}: its dialog did not close`);
+  await holds(shown); }
+if (c.via) await pick('Via Covering', [c.via]);
+if (c.minVia) await pick('Min via hole size/diameter', [c.minVia]);
+for (const [label, opt] of picks) if (!first.includes(label)) await pick(label, [opt]);
 await dump('form');
-for (let k = 0; k < 4; k++) { if (await b.ev(`/PCBA Type/.test(document.querySelector('#smtQuoteRef').innerText)`)) break;
-  await b.ev(`document.querySelector('#smtQuoteRef .switch-btn').click()`); await sleep(6000); }
-if (!await b.ev(`/PCBA Type/.test(document.querySelector('#smtQuoteRef').innerText)`)) await die('PCB Assembly did not open');
-await realClick(b, `document.querySelector('#smtQuoteRef')`); await pause(1000);
-const smt = (t) => realClick(b, `[...document.querySelectorAll('#smtQuoteRef label,#smtQuoteRef span,#smtQuoteRef div')].filter(x=>x.offsetParent&&x.children.length<=2&&x.innerText&&x.innerText.trim()===${JSON.stringify(t)}).pop()`);
-console.log('type', await smt(c.type || 'Standard')); await pause(3500);
-// a type JLC can't build for these board specs stays greyed out and the click does nothing; the quote would then come back as the other type
-const typeState = await b.ev(`(()=>{const e=[...document.querySelectorAll('#smtQuoteRef label,#smtQuoteRef span,#smtQuoteRef div,#smtQuoteRef button')].filter(x=>x.offsetParent&&x.children.length<=2&&x.innerText&&x.innerText.trim()===${JSON.stringify(c.type || 'Standard')}).pop(); if(!e) return 'missing'; for(let r=e,i=0;i<4&&r;i++,r=r.parentElement){ if(r.disabled||r.getAttribute('aria-disabled')==='true'||/(^|[ -])(is-)?disabled/.test(r.className||'')) return 'disabled'; } return 'ok'})()`);
-if (typeState !== 'ok') await die(`PCBA type ${c.type || 'Standard'} is ${typeState} for these board specs (try another Surface Finish or board option)`);
-if (c.side) { const ok = await smt(c.side) || await smt(c.side + ' Side') || await smt(c.side + ' Sides'); console.log('side', ok); if (!ok) await die('assembly side not found: ' + c.side); await pause(3500); }   // Standard shows "Top", Economic "Top Side", both: "Both Sides"
-if (c.pcbaQty) { // the box is either a dropdown or typed; check the page took the number
-  const box = `(()=>{const l=[...document.querySelectorAll('#smtQuoteRef *')].filter(x=>x.offsetParent&&x.children.length===0&&x.innerText&&x.innerText.trim()==='PCBA Qty').pop(); let r=l; for(let i=0;i<6&&r;i++){const n=r.querySelector('input'); if(n&&n.offsetParent) return n; const s=r.nextElementSibling&&r.nextElementSibling.querySelector('input'); if(s&&s.offsetParent) return s; r=r.parentElement} return null})()`;
-  console.log('pcbaQty box', await b.ev(`(()=>{const e=${box}; return e?e.className+' readonly='+e.readOnly+' value='+e.value:'none'})()`));
-  if (!await b.ev(`!!${box}`)) {   // Economic offers the quantity as buttons (5, 2) instead of a box
-    const btn = `[...document.querySelectorAll('#smtQuoteRef label,#smtQuoteRef span,#smtQuoteRef div,#smtQuoteRef button')].filter(x=>x.offsetParent&&x.children.length<=2&&x.innerText&&x.innerText.trim()===${JSON.stringify(String(c.pcbaQty))}).pop()`;
-    if (!await realClick(b, btn)) await die(`no PCBA qty box or button for ${c.pcbaQty}`); await pause(3500);
-    const sel = await b.ev(`(()=>{const e=${btn}; const blue=x=>/rgb\\(\\s*(0|2\\d|3\\d|4\\d|5\\d)\\s*,\\s*\\d+\\s*,\\s*2[0-9]{2}/.test(getComputedStyle(x).color+getComputedStyle(x).borderColor); return !!e&&(blue(e)||blue(e.parentElement))})()`);
-    console.log('pcbaQty button', c.pcbaQty, sel ? 'selected' : 'NOT SELECTED');
-    if (!sel) await die(`PCBA qty button ${c.pcbaQty} did not take`);
-  } else {
-  await realClick(b, box); await pause(1200);
-  const want = JSON.stringify(String(c.pcbaQty));
-  if (await b.ev(`${box}.readOnly`)) await realClick(b, `[...document.querySelectorAll('.el-select-dropdown__item,.el-select-dropdown li')].filter(x=>x.offsetParent&&x.innerText.trim()===${want}).pop()`);
-  else { await b.ev(`${box}.select()`); await b.cdp('Input.insertText', {text: String(c.pcbaQty)}); await b.ev(`${box}.blur()`); }
-  await pause(3500);
-  const got = await b.ev(`${box}.value`); console.log('pcbaQty', got);
-  if (String(got) !== String(c.pcbaQty)) await die(`PCBA qty stayed ${got}, wanted ${c.pcbaQty}`); } }
-await dump('smt');
-console.log('summary', await b.ev(`document.querySelector('#smtQuoteRef').innerText.replace(/\\n+/g,' | ').slice(0,500)`));
-const next = () => realClick(b, `[...document.querySelectorAll('button')].filter(x=>x.offsetParent).find(x=>/^\\s*(NEXT|Next|Confirm)/.test(x.innerText))`);
+const open = `leaf('PCBA Type',${SMT}).length===1`; step = 'PCB Assembly';
+for (let k = 0; k < 4 && !await ev(open); k++) { await press(`all('#smtQuoteRef .switch-btn').slice(0,1)`); await until(open, 24); }
+if (!await ev(open)) await die('PCB Assembly did not open');
+await pick('PCBA Type', [c.type || 'Standard'], SMT, false);   // the wrong type here would come back as another quote, so it has to show as taken
+if (c.side) await pick('Assembly Side', [c.side, c.side + ' Side', c.side + ' Sides'], SMT, false);   // Standard shows "Top", Economic "Top Side", both: "Both Sides"
+if (c.pcbaQty) { const n = String(c.pcbaQty); step = `PCBA Qty = ${n}`;
+  const box = `(()=>{let e=leaf('PCBA Qty',${SMT})[0]; for(let i=0;i<6&&e;i++,e=e.parentElement){const a=all('input',e).filter(x=>!/radio|checkbox/.test(x.type)); if(a.length) return a.slice(0,1)} return []})()`;
+  if (!await ev(`${box}.length`)) await pick('PCBA Qty', [n], SMT, false);   // Economic offers the numbers as buttons (5, 2) instead of a box
+  else { await press(box);
+    if (await ev(`${box}[0].readOnly`)) await press(`all('.el-select-dropdown__item').filter(e=>T(e)===${q(n)})`);
+    else { await ev(`${box}[0].select()`); await b.cdp('Input.insertText', {text: n}); await ev(`${box}[0].blur()`); await pause(1500); }
+    await holds(`${box}[0]?.value===${q(n)}`); } }
+if (c.remark) { step = 'PCB Remark';   // last, so no other choice can undo it. It sits under Advanced Options, which starts closed; its pencil opens a box in the form
+  const pen = `leaf('PCB Remark',${PCB}).flatMap(e=>all('img',e.parentElement))`, box = `all('textarea',${PCB}).filter(e=>!e.closest('#smtQuoteRef'))`;
+  if (!await ev(`${pen}.length`)) await press(`all('.collapse-options__title',${PCB}).filter(e=>/^Advanced Options/.test(T(e))&&!e.closest('#smtQuoteRef')).slice(-1)`);
+  if (!await ev(`${box}.length`)) await press(pen);
+  await press(box); await ev(`${box}[0].select()`); await b.cdp('Input.insertText', {text: c.remark}); await ev(`${box}[0].blur()`); await pause(1500);
+  await holds(`${box}[0]?.value===${q(c.remark)}`); }
+await dump('smt'); console.log('summary', await b.ev(`document.querySelector('#smtQuoteRef').innerText.replace(/\\n+/g,' | ').slice(0,500)`));
+await away(); const lost = []; for (const [what, js] of made) if (!await ev(js)) lost.push(what);   // a later choice can undo an earlier one
+if (lost.length) await die(`no longer taken at the end of the form: ${lost.join('; ')}`);
+console.log(`form: all ${made.length} choices hold`);
+// The page's own NEXT: the one button with that whole name, outside any dialog. "NEXT WORKING DAY" and a dialog's Confirm are other buttons.
+const next = async (must = true) => { step = 'NEXT'; const js = `buttons('NEXT',null)`, n = await ev(`${js}.length`); if (n > 1) await die(`${n} NEXT buttons on one page`); return (must || n > 0) && press(js, must); };
 console.log('next', await next()); await sleep(15000); await dump('afterNext1');
 console.log('msg', await b.ev(`[...document.querySelectorAll('.el-message,.el-notification,.el-message-box,.el-dialog')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,500)).join(' ## ')`));
-if (await b.ev(`document.querySelectorAll('input[type=file]').length`) < 2) { console.log('next2', await next()); await sleep(8000); }
+// a big board's preview page can still be loading when the second NEXT lands, so press it again until the BOM/CPL page is there (up to about 2 min)
+for (let i = 0; i < 8 && await b.ev(`document.querySelectorAll('input[type=file]').length`) < 2; i++) { console.log('next2', await next(false)); await sleep(8000 + i * 2000); }
 if (await b.ev(`document.querySelectorAll('input[type=file]').length`) < 2) await die('no BOM/CPL inputs');
 await upload(b, 'input[type=file]', `${c.dir}/${c.bom}`, 0); await pause(4000);
 await upload(b, 'input[type=file]', `${c.dir}/${c.cpl}`, 1); await pause(4000);
@@ -101,27 +110,67 @@ await sleep(25000); await dump('bom');
 console.log('msg', await b.ev(`[...document.querySelectorAll('.el-message,.el-notification,.el-message-box,.el-dialog')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,500)).join(' ## ')`));
 console.log('buttons', await b.ev(`[...document.querySelectorAll('button,.el-button')].filter(e=>e.offsetParent).map(e=>e.innerText.trim()).join(' ## ')`));
 if (rec) { await b.ev(`window.scrollTo(0,600)`); await sleep(1500); await b.ev(`window.scrollTo(0,1400)`); await sleep(1500); }
+// JLC's table of parts, read by its headings. A board with parts on both sides has a second designator column, so counting cells finds the wrong one on one kind of board or the other.
+const TABLE = `const T=e=>e.innerText.replace(/\\s+/g,' ').trim(),col=re=>[...new Set([...document.querySelectorAll('th')].filter(h=>h.offsetParent&&re.test(T(h))).map(h=>h.cellIndex))],who=col(/^((Top|Bottom) )?Designator$/),qty=col(/^Qty$/),rows=[...document.querySelectorAll('tbody tr')].filter(r=>r.offsetParent),names=r=>who.flatMap(i=>(r.children[i]?.innerText||'').split(',')).map(s=>s.trim()).filter(Boolean);`;
+const table = js => `(()=>{${TABLE} return (${js})})()`, partRow = des => table(`rows.find(r=>names(r).includes(${JSON.stringify(des)}))`);
 const pa = process.argv.indexOf('--probe-all');
 if (pa > 0) { // one line per BOM row whose text holds any of these comma-separated words, then exit
   for (const w of process.argv[pa + 1].split(',')) console.log(w, await b.ev(`[...document.querySelectorAll('tr')].filter(r=>r.offsetParent&&r.innerText.includes(${JSON.stringify(w)})).map(r=>r.innerText.replace(/\\s*\\n+\\s*/g,' | ')+' CHECK='+[...r.querySelectorAll('input[type=checkbox],.el-checkbox__input')].map(i=>i.className+(i.disabled?' disabled':'')).join(';')).join(' ## ')`));
   await b.shot(`${outDir}/probe-all.png`); await b.close(); process.exit(0); }
 const pi = process.argv.indexOf('--probe');
 if (pi > 0) { const des = process.argv[pi + 1];   // show one BOM row and its part search, then stop
-  const row = `[...document.querySelectorAll('tr')].filter(x=>x.offsetParent).find(x=>x.children[0]&&x.children[0].innerText.split(',').includes(${JSON.stringify(des)}))`;
+  const row = partRow(des); if (!await b.ev(`!!${row}`)) await die(`no row for ${des}`);
   console.log('row', await b.ev(`${row}.innerText.replace(/\\n+/g,' | ')`));
   console.log('rowhtml', await b.ev(`${row}.outerHTML.replace(/<svg.*?<\\/svg>/g,'').slice(0,3000)`));
   await b.ev(`${row}.scrollIntoView({block:'center'})`); await sleep(1500); await b.shot(`${outDir}/probe-row.png`);
   console.log('search', await realClick(b, `${row}.querySelector('img,svg,i,[class*=search]')`)); await sleep(5000); await b.shot(`${outDir}/probe-search.png`);
   console.log('dialog', await b.ev(`[...document.querySelectorAll('.el-dialog,.el-drawer')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,1500)).join(' ## ')`));
   await b.close(); process.exit(0); }
-console.log('next3', await next()); await sleep(6000);
+// JLC leaves a part it calls difficult at qty 0 with an unticked box until someone accepts its special fee (a few cents each). Rows named in c.tick (["J1101"]) get ticked here; a tick that doesn't hold, or a qty still 0, stops the run.
+for (const des of c.tick || []) {
+  const row = partRow(des), on = `!!${row}?.querySelector('.is-checked')`;
+  await b.ev(`${row}?.scrollIntoView({block:'center'})`); await sleep(1200);
+  const note = await b.ev(`[...(${row}?.querySelectorAll('[role=tooltip]')||[])].map(e=>e.textContent.trim()).filter(x=>/fee|difficult/i.test(x)).join(' / ')`);
+  if (!await b.ev(on)) await realClick(b, `${row}?.querySelector('.el-checkbox__inner,.el-checkbox,input[type=checkbox]')`); await sleep(3000);   // a press on a ticked box takes the tick away
+  const now = await b.ev(table(`(r=>!r?'no row':(${on}?'ticked':'unticked')+(qty.length===1?' qty '+T(r.children[qty[0]]):', but the table has no Qty column'))(${row})`));
+  console.log('tick', des, now, note || ''); if (!/^ticked qty [1-9]/.test(now)) await die(`could not tick ${des}: ${now}`);
+}
+// The parts page is left once it is gone or the shop asks something; either can take a while.
+const PARTS = `leaf('Review Matched Parts').length===1`, leave = async name => { console.log(name, await next()); await until(`!${PARTS}||dialogs().length`, 80); await sleep(6000); };
+await leave('next3');
+// For some chips the shop asks about the design first, with one box to tick and a Confirm: "you are using the RP2350 chip ...", "I have read the design guide." c.agree names each question whose sentence
+// is true of this board. Only a run that saves nothing answers it: a config outlives the board it was written for, and what is in the cart gets ordered. A question it doesn't name stays open, and the next NEXT stops on it.
+const agrees = async () => { for (const [about, words] of c.agree || []) {
+  const own = `dialogs().filter((d,i,a)=>a.length===1&&T(d).includes(${q(about)})&&leaf(${q(words)},d).length===1&&buttons('Confirm',${q(words)}).length===1)`; if (!await ev(`${own}.length`)) continue;
+  step = `the shop asks about ${about}, "${words}"`; if (!nosave) await die(`${step}: only a --nosave run answers that`);
+  fs.writeFileSync(`${outDir}/asks.html`, await ev(`${own}[0].outerHTML`)); await b.shot(`${outDir}/asks.png`);
+  const on = `${own}.some(d=>[...d.querySelectorAll('.is-checked,input[type=checkbox]')].some(e=>e.checked||e.matches('.is-checked')))`;
+  if (!await ev(on)) await press(`${own}.flatMap(d=>(a=>a.length?a:all('input[type=checkbox]',d))(all('.el-checkbox__inner',d)))`);
+  if (!await until(on)) await die(`${step}: pressed, but the box does not show as ticked`);
+  await press(`buttons('Confirm',${q(words)})`); if (!await until(`!${own}.length`)) await die(`${step}: confirmed, but the question is still open`);
+  console.log('agreed', about, '|', words); await until(`!${PARTS}||dialogs().length`, 80); if (await ev(`${PARTS}&&!dialogs().length`)) await leave('next3 again');
+  return; } };
+await agrees();
 // JLC asks before it drops parts it can't supply (a row it can't assemble shows qty 0 and an unticked, disabled Select box, with no word saying why). Only say "Do not place" for the rows the config names (c.dnp: ["U15,U16"]); any other shortfall stops the run.
 if (await b.ev(`[...document.querySelectorAll('.el-dialog,.el-message-box')].some(d=>d.offsetParent&&/unselected parts/.test(d.innerText))`)) {
-  const short = JSON.parse(await b.ev(`JSON.stringify([...document.querySelectorAll('tr')].filter(r=>r.offsetParent&&r.closest('tbody')&&(/shortfall|Unselected|No part/i.test(r.innerText)||[...r.querySelectorAll('.el-checkbox__input')].some(i=>!/is-checked/.test(i.className)))).map(r=>r.children[0].innerText.trim()+r.children[1].innerText.trim()))`));
+  const short = JSON.parse(await b.ev(table(`JSON.stringify(rows.filter(r=>/shortfall|Unselected|No part/i.test(r.innerText)||[...r.querySelectorAll('.el-checkbox__input')].some(i=>!/is-checked/.test(i.className))).map(r=>names(r).join(',')))`)));
   console.log('unselected rows', short.join(' ; '));
-  const extra = short.filter(x => !(c.dnp || []).includes(x)); if (extra.length || !short.length) await die('parts JLC would drop, not named in dnp: ' + (extra.join(' ; ') || '(none listed)'));
-  console.log('do not place', await realClick(b, `[...document.querySelectorAll('.el-dialog button,.el-message-box button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Do not place').pop()`)); }
-await sleep(14000); await b.ev('window.scrollTo(0,0)'); await sleep(500); await dump('place');
+  const may = new Set((c.dnp || []).flatMap(x => x.split(',').map(d => d.trim()))), extra = short.filter(x => !x || x.split(',').some(d => !may.has(d))); if (extra.length || !short.length) await die('parts JLC would drop, not named in dnp: ' + (extra.join(' ; ') || '(none listed)'));
+  console.log('do not place', await realClick(b, `[...document.querySelectorAll('.el-dialog button,.el-message-box button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Do not place').pop()`)); await sleep(6000); await agrees(); }
+await sleep(14000);
+// Over the drawing the shop may lay a note that asks nothing: its only button is the X. "Footprints and models of C52677965 will be completed after the order paid. Note: The preview shown by the placeholder ..."
+// (28 Dec 2026). It is printed, kept as a picture and closed, because it lies on NEXT. Anything with a box to fill, a tick, a link or another button is a question, and the next NEXT stops on it.
+for (let n = 1; n <= 5; n++) {
+  const X = `.el-dialog__headerbtn,.el-message-box__headerbtn`, own = `dialogs().filter((d,i,a)=>a.length===1&&T(d)&&all(${q(X)},d).length===1&&!all('button,.el-button,[role=button],input,textarea,select,a,.el-checkbox,.el-radio',d).some(e=>!e.matches(${q(X)})))`;
+  if (!await ev(`${own}.length`)) break;
+  const said = await ev(`T(${own}[0])`); step = `the shop's note "${said.slice(0, 200)}"`; await b.shot(`${outDir}/note-${n}.png`);
+  await press(`${own}.flatMap(d=>all(${q(X)},d))`); if (!await until(`!${own}.some(d=>T(d)===${q(said)})`)) await die(`${step}: closed, but it is still open`);
+  console.log('note', said); await sleep(1000); }
+await b.ev('window.scrollTo(0,0)'); await sleep(500); await dump('place');
+// parts on the back only show under the Bottom button; shoot that view too, then go back to Top. Looking changes nothing in the order.
+if (c.side === 'Both') { const view = v => realClick(b, `[...document.querySelectorAll('button,div,span,label')].filter(x=>x.offsetParent&&x.children.length===0&&x.innerText&&x.innerText.trim()==='${v}').pop()`);
+  if (await view('Bottom')) { await sleep(10000); await b.shot(`${outDir}/place-bottom.png`); await b.ev('window.scrollTo(0,400)'); await sleep(1500); await b.shot(`${outDir}/place-bottom2.png`); await b.ev('window.scrollTo(0,0)'); await sleep(500); await view('Top'); await sleep(3000); console.log('back view: run/place-bottom.png'); }
+  else console.log('back view: no Bottom button, parts on the back were not looked at'); }
 console.log('msg', await b.ev(`[...document.querySelectorAll('.el-message,.el-notification,.el-message-box,.el-dialog')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,500)).join(' ## ')`));
 console.log('next4', await next()); await sleep(25000); await dump('quote');
 if (await pageCountry(b) !== shipTo.code) await die(`the quote is for ${await pageCountry(b) || '?'}, not the ship-to ${shipTo.code}`);

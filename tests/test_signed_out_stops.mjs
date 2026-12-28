@@ -4,7 +4,7 @@ import assert from 'node:assert'; import fs from 'node:fs'; import os from 'node
 import {spawnSync} from 'node:child_process'; import {fileURLToPath} from 'node:url';
 const mod = path.dirname(path.dirname(fileURLToPath(import.meta.url))), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jlc-out-'));
 try {
-  for (const f of ['orders.mjs', 'cartrm.mjs', 'order.mjs', 'freight.mjs', 'signed.mjs', 'shipto.mjs', 'jlc-countries.json']) fs.copyFileSync(`${mod}/${f}`, `${dir}/${f}`);
+  for (const f of ['orders.mjs', 'cartrm.mjs', 'order.mjs', 'freight.mjs', 'signed.mjs', 'shipto.mjs', 'form.mjs', 'jlc-countries.json']) fs.copyFileSync(`${mod}/${f}`, `${dir}/${f}`);
   fs.writeFileSync(`${dir}/lib.mjs`, `export const sleep = async () => {}, realClick = async () => {}, upload = async () => {}, record = () => null;
 const on = () => { console.log('WENT ON'); process.exit(9); };
 export const signedIn = async () => ({goto: async () => {}, shot: async () => {}, close: async () => {}, cdp: on, ev: async q => q === 'location.href' ? process.env.AT : on()});\n`);

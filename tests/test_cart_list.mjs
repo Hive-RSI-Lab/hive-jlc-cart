@@ -25,7 +25,7 @@ const POSTS = [
   'order/analysisGerber', 'order/checkPcbOrderSizeLimit', 'recommend/recommendItems', 'secret/update', 'secret/update', 'shoppingCart/calculateGoodsFreight', 'shoppingCart/calculationGoodsCostsNew',
   'shoppingCart/checkOrderPlateBrand', 'shoppingCart/getEdaFileDiscounts', 'shoppingCart/getImpedanceTemplateSettings', 'shoppingCart/orderPlateBrand', 'shoppingCart/page',
   'shoppingCart/quereyOrderService', 'shoppingCart/selectOrderDiscountMoneyByCosts', 'shoppingCart/smtGood/downloadDfmResultFileByAccessId', 'shoppingCart/smtGood/getDfmResultFile/V2',
-  'shoppingCart/smtGood/uploadPatchImgFile', 'shoppingCart/smtOrderLimitCheck',
+  'shoppingCart/smtGood/uploadPatchImgFile', 'shoppingCart/smtGood/uploadSmtPersonalFile', 'shoppingCart/smtOrderLimitCheck',
 ], FOLDERS = [
   'assets.jlcpcb.com/web-resources/shop-cart-static/', 'assets.jlcpcb.com/web-resources/smt-static/', 'cart.jlcpcb.com/shop-cart-static/ fetched', 'cart.jlcpcb.com/smt-static/ fetched',
   'jlc-prod-pcb.s3.eu-central-1.amazonaws.com/pcbBom/pcbImageFile/', 'modules.easyeda.com/3dmodel/ fetched', 'modules.lceda.cn/smt-gl-engine/ fetched', 'modules.lceda.cn/smt-ui/ fetched',

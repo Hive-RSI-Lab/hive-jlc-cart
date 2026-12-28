@@ -5,13 +5,14 @@
 // - the layers and the size the factory finds must be the ones the owner saw on the card;
 // - all choices are read again before the form is left, the factory's parts are held against the BOM, and the cart's line against the order.
 // Started by core/cartrun.py, which holds the locks, checks the card and the files' hash, and writes the job. Not a command for an agent.
-//   stdin   line 1: the job {dir, name, options, facts}, and `chrome` when it is not the google-chrome of this machine (core/shopchrome.py has hashed it); after READY on stdout a second line, "go", or the cart is left alone
+//   stdin   line 1: the job {dir, name, options, facts}, `program` when the factory loads one (a zip in `dir`, for the form's Function test), and `chrome` when it is not the google-chrome of this machine (core/shopchrome.py has hashed it); after READY on stdout a second line, "go", or the cart is left alone
 //   stdout  READY just before the save, then one line of JSON: {state, code, step, items, total, currency, layers, size, baking, unchecked, maybe}
 //           unchecked, with "filled" only: the parts placed that the BOM gives no factory number for, so nobody compared them: [{names: ["R1"], match: "C25744"}],
 //           match being the number the factory chose by itself, null when its table shows none or more than one
 // What the page said (names, prices of other items) goes only to files in `dir`, the owner's own folder.
 import fs from 'node:fs'; import path from 'node:path'; import readline from 'node:readline'; import {fileURLToPath} from 'node:url';
 import {openGuarded, Ended} from './cart_guard.mjs'; import {resolveShipTo, pageCountry} from './shipto.mjs'; import {signedInUrl} from './signed.mjs'; import {SHOP_RULES} from './cart_list.mjs'; import {CONF} from './paths.mjs';
+import {PCB, LIB, choice, taken as shows, middle, layupDialog, besides, smallDifference} from './form.mjs';
 
 const H = 'cart.jlcpcb.com', QUOTE = `https://${H}/quote`, CART = `https://${H}/shopcart/cart`;
 // The one word an agent or the card gets for what went wrong.
@@ -19,21 +20,11 @@ export const CODES = ['options', 'list', 'signed-out', 'already', 'upload', 'boa
   'busy', 'chrome', 'refused', 'window', 'socket', 'timeout', 'closed', 'error'];
 class Stop extends Error { constructor(code, step) { super(`${code}: ${step}`); this.code = code; this.step = step; } }
 const J = JSON.stringify;
-// The board's half of the form. The price list beside it repeats some of the row names ("Surface Finish $0.00").
-const PCB = `(document.querySelector('.home-orderadd-pcb')||document.createElement('i'))`;
 // The cart page's own call for its items. Until it has been answered the page says "All (0)" and "Your Cart is Empty", whatever is in the cart, and now and then it never asks.
 const ADD = '/api/overseas-core-platform/newShoppingCart/addCart';   // the save: refused until the owner's card has been asked about
+const PROGRAM = '/api/overseas-core-platform/shoppingCart/smtGood/uploadSmtPersonalFile';   // the form's upload for the program
 export const LISTING = '/api/overseas-core-platform/shoppingCart/page';
 
-// ---- what runs in the page. Text is compared whole, with runs of spaces as one.
-const LIB = `const T=e=>(e.innerText??'').replace(/\\s+/g,' ').trim(), seen=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',
-  all=(s,r=document)=>[...r.querySelectorAll(s)].filter(seen), DLG='.el-dialog,.el-message-box,.el-drawer,[role=dialog],[role=alertdialog],[aria-modal=true]', dialogs=()=>all(DLG).filter((d,i,a)=>!a.some(o=>o!==d&&o.contains(d))),
-  buttons=(name,dlg)=>(dlg===null?all('button,.el-button').filter(b=>!b.closest(DLG)):dialogs().filter(d=>T(d).includes(dlg)).flatMap(d=>all('button,.el-button',d))).filter((b,i,a)=>T(b)===name&&!a.some(o=>o!==b&&o.contains(b))),
-  leaf=(name,r=document)=>all('*',r).filter(e=>T(e)===name&&![...e.children].some(c=>seen(c)&&T(c)===name)), lines=e=>(e.innerText||'').split(/[\\n\\t]+/).map(s=>s.trim()).filter(Boolean),
-  row=(label,r=document)=>{const l=leaf(label,r); if(l.length!==1) return null; let e=l[0]; for(let i=0;i<6&&e.parentElement;i++){e=e.parentElement; if(T(e)!==label) return {l:l[0],e}} return null},
-  dark=e=>{for(let i=0;i<4&&e;i++,e=e.parentElement){const s=getComputedStyle(e),n=(s.backgroundColor.match(/[\\d.]+/g)||[]).map(Number),solid=n.length>=3&&(n[3]??1)>.5;
-    if(solid&&Math.max(n[0],n[1],n[2])<120) return true; if(/rgb\\(\\s*(0|[2-5]\\d)\\s*,\\s*\\d+\\s*,\\s*2\\d\\d/.test(s.color+s.borderColor)) return true; if(solid) return false} return false},
-  off=e=>{for(let i=0;i<4&&e;i++,e=e.parentElement) if(e.disabled||e.getAttribute('aria-disabled')==='true'||/(^|\\s)(is-)?disabled(\\s|$)/.test(e.getAttribute('class')||'')) return true; return false};`;
 // Which page this is, by what only that page shows.
 const PAGES = {
   form: `/Detected \\d+ layer board/.test(document.body.innerText)&&!!document.querySelector('#smtQuoteRef')`,
@@ -52,6 +43,7 @@ export function checkJob(j) {
   // What the factory's form would otherwise decide by itself, and the owner would pay for or declare to customs.
   for (const k of ['qty', 'pcbaQty', 'type', 'side', 'desc', 'shipTo']) if (o[k] === undefined) throw new Stop('options', k);
   if (!NAMES[o.side]) throw new Stop('options', 'side');
+  if (j.program !== undefined && (!/^[a-z]{1,20}\.zip$/.test(j.program) || o.type !== 'Standard')) throw new Stop('options', 'program');   // the form offers it on Standard only
   if (!Number.isInteger(f.layers) || !(f.size === null || (Array.isArray(f.size) && f.size.length === 2 && f.size.every(v => v > 0)))) throw new Stop('options', 'facts');
   try { return resolveShipTo(o.shipTo); } catch { throw new Stop('options', 'shipTo'); }
 }
@@ -180,7 +172,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
   // A real click in the middle of the one element `js` gives, once that element is what lies there and still does with the mouse on it. It scrolls only when it
   // must, and then looks again: an open list hangs on its box and jumps to the box's other side after a scroll, so that another choice lies under the mouse.
   const press = async (js, code = 'step', ms = slow / 3) => {
-    const spot = `(()=>{const a=${js}; if(a.length!==1||off(a[0])) return null; const r=a[0].getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,t=document.elementFromPoint(x,y); return t&&(a[0].contains(t)||t.contains(a[0])&&!t.closest(DLG)&&T(t)===T(a[0]))?[x,y]:(a[0].scrollIntoView({block:'center',behavior:'instant'}),null)})()`;
+    const spot = middle(js);
     for (const end = Date.now() + ms; ;) {
       const p = await until(spot, code, Math.max(0, end - Date.now())); await mouse('mouseMoved', ...p); await b.wait(120);
       const q = await ev(spot); if (q && Math.abs(q[0] - p[0]) < 1 && Math.abs(q[1] - p[1]) < 1) { await mouse('mousePressed', ...q); await mouse('mouseReleased', ...q); break; }
@@ -203,11 +195,10 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
   // One choice in a row of the form: the row by its whole label, the choice by its whole name, and it has to show as taken.
   const pick = async (label, names, inside = PCB, loose = false) => {
     step = `form: ${label}`; note(`${step} = ${names[0]}`); await clear();
-    const js = `(()=>{const R=row(${J(label)},${inside}); if(!R) return []; for(const n of ${J(names)}){const a=${loose ? `all('*',R.e).filter(e=>T(e).startsWith(n)&&![...e.children].some(c=>T(c).startsWith(n)))` : 'leaf(n,R.e)'}.filter(e=>e!==R.l); if(a.length) return a} return []})()`;
-    await press(js, 'option'); await holds(`(()=>{const a=${js}; return a.length===1&&!off(a[0])&&dark(a[0])})()`);
+    const js = choice(label, names, inside, loose); await press(js, 'option'); await holds(shows(js));
   };
-  const upload = async (file, nth, of) => {
-    const doc = await b.cdp('DOM.getDocument', {depth: -1}), n = await b.cdp('DOM.querySelectorAll', {nodeId: doc.root.nodeId, selector: 'input[type=file]'});
+  const upload = async (file, nth, of, selector = 'input[type=file]') => {
+    const doc = await b.cdp('DOM.getDocument', {depth: -1}), n = await b.cdp('DOM.querySelectorAll', {nodeId: doc.root.nodeId, selector});
     if (!n.nodeIds || n.nodeIds.length < of) throw new Stop('upload', step);
     await b.cdp('DOM.setFileInputFiles', {nodeId: n.nodeIds[nth], files: [`${job.dir}/${file}`]}); await b.wait(settle);
   };
@@ -219,7 +210,9 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
   const listAsked = p => { try { const q = JSON.parse(p.request.postData); if (q.expired !== true) lists.set(p.requestId, {type: q.type}); } catch { lists.set(p.requestId, {}); } count(); };
   const listCame = async (id, was) => { let v; try { const r = await b.cdp('Network.getResponseBody', {requestId: id}); v = JSON.parse(r.base64Encoded ? Buffer.from(r.body, 'base64').toString() : r.body); } catch {}
     const n = v?.success === true && v.code === 200 ? v.data?.total : undefined; if (Number.isInteger(n) && n >= 0 && was === lists.get(id)) { was.total = n; count(); } };
+  const sentUp = new Map();   // the program's uploads: request -> true once the shop has taken it, false when it said no
   const order = String(job?.name).replace(/_[a-z0-9]+$/, '');
+  const programCame = async id => { let v; try { const r = await b.cdp('Network.getResponseBody', {requestId: id}); v = JSON.parse(r.base64Encoded ? Buffer.from(r.body, 'base64').toString() : r.body); } catch {} sentUp.set(id, v?.success === true && v.code === 200); };
   const quiet = () => !calls.size && Date.now() - answered > slow / 60;
   // The cart's items, once the shop has sent its lists, the page shows as many as they hold and as its own count says, that has stayed so and no answer is still on its way.
   // An empty cart gets three times as long, because a wrong "empty" would put the order in twice. A page that never asks for the list is opened once more.
@@ -254,8 +247,10 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     const to = checkJob(job), o = job.options, f = job.facts, SMT = `(document.querySelector('#smtQuoteRef')||document.createElement('i'))`;
     if (!rules) throw new Stop('list', 'start');
     b = await openGuarded({profile, rules, lifeMs, at, chromeArgs, chrome: job.chrome, held: [ADD]}); let posts = 0;
-    b.on(({method, params: p}) => { if (method === 'Network.requestWillBeSent' && /^(XHR|Fetch)$/.test(p.type)) { calls.add(p.requestId); if (new URL(p.request.url).pathname === LISTING) listAsked(p); }
-      else if (/^Network\.loading(Finished|Failed)$/.test(method) && calls.delete(p.requestId)) { answered = Date.now(); const l = lists.get(p.requestId); if (l && method.endsWith('Finished')) listCame(p.requestId, l); } });
+    b.on(({method, params: p}) => { if (method === 'Network.requestWillBeSent' && /^(XHR|Fetch)$/.test(p.type)) { calls.add(p.requestId); const at = new URL(p.request.url).pathname; if (at === LISTING) listAsked(p); if (at === PROGRAM) sentUp.set(p.requestId, null); }
+      else if (method === 'Network.responseReceived' && sentUp.has(p.requestId) && p.response.status !== 200) sentUp.set(p.requestId, false);
+      else if (/^Network\.loading(Finished|Failed)$/.test(method) && calls.delete(p.requestId)) { answered = Date.now(); const l = lists.get(p.requestId); if (l && method.endsWith('Finished')) listCame(p.requestId, l);
+        if (sentUp.get(p.requestId) === null) { if (method.endsWith('Finished')) programCame(p.requestId); else sentUp.set(p.requestId, false); } } });
     b.on(({method, params: p}) => { if (method === 'Fetch.requestPaused' && p.request.method === 'POST' && !p.responseStatusCode && !p.responseErrorReason) { const u = new URL(p.request.url); if (u.host === H && !rules.some(r => r.drop && r.host === H && r.path === u.pathname)) posts++; } });
     const before = await cart('before');
     if (itemsNamed(before, order).length) throw new Stop('already', step);   // an earlier run of this order got there
@@ -281,27 +276,39 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     if (o.finish) await pick('Surface Finish', [o.finish]);
     if (o.inner) await pick('Inner Copper Weight', [o.inner]);
     if (o.stackup) {
-      // Yes opens a dialog with the layups for this thickness; the form lists them too, and shows the one the dialog's Confirm took.
+      // Yes offers the layups for this thickness, in a dialog for some boards and in a row on the form for others. The form then shows the one that was taken.
       await pick('Specify Stackup', ['Yes']); step = 'form: Layer Stackup'; note(`${step} = ${o.stackup}`);
-      const LAY = `dialogs().filter(d=>leaf('Layer Stackup',d).length===1&&lines(d).some(l=>/^Layers: ${f.layers}\\b/.test(l)))`, own = `${LAY}.flatMap(d=>leaf(${J(o.stackup)},d))`;
-      await until(`dialogs().length===1&&${LAY}.length===1`, 'dialog', slow / 6); await press(own, 'option'); await away(); await until(`${own}.length===1&&dark(${own}[0])`, 'option', slow / 6);
-      await button('form', 'Confirm', 'Layer Stackup'); step = 'form: Layer Stackup'; await until(`!${LAY}.length`, 'dialog', slow / 6);
-      if (await ev(`dialogs().length`)) {
-        const mm = await ev(`[...T(dialogs()[0]).matchAll(/([\\d.]+)\\s*mm/g)].map(m=>+m[1])`); if (!mm.length || mm.some(v => !(Math.abs(v - 1.6) <= 0.16))) throw new Stop('dialog', step);
-        await button('form', 'Yes', 'thickness'); await until('!dialogs().length', 'dialog', slow / 6);
-      }   // the layup's real thickness differs a little from 1.6 mm; Yes keeps it, and any other thickness ends the run
-      step = 'form: Layer Stackup'; await holds(`(()=>{const a=leaf(${J(o.stackup)},${PCB}).filter(e=>!e.closest(DLG)); return a.length===1&&dark(a[0])})()`);
+      const LAY = layupDialog(f.layers), asks = besides(LAY), own = `${LAY}.flatMap(d=>leaf(${J(o.stackup)},d))`, inRow = choice('Layer Stackup', [o.stackup]);
+      if (await still(`[dialogs().length,${LAY}.length,!!row('Layer Stackup',${PCB})]`, ([open, lay, onForm]) => open ? (open === 1 && lay === 1 ? 'dialog' : null) : onForm ? 'row' : null, 'dialog') === 'dialog') {
+        await press(own, 'option'); await away(); await until(`${own}.length===1&&dark(${own}[0])`, 'option', slow / 6);
+        await button('form', 'Confirm', 'Layer Stackup'); step = 'form: Layer Stackup'; await until(`!${LAY}.length||${asks}.length>0`, 'dialog', slow / 6);
+      } else { await press(inRow, 'option'); await away(); }
+      // The layup's real thickness can differ a little from the form's 1.6 mm, which nothing here changes; the shop asks, on top of the layup dialog. Yes keeps it, and any larger difference ends the run.
+      if (await still(`[${asks}.length,${LAY}.length,${shows(inRow)}]`, ([ask, lay, on]) => ask ? 'asks' : on && !lay ? 'kept' : null, 'option') === 'asks') {
+        if (!smallDifference(await ev(`(a=>a.length===1?T(a[0]):'')(${asks})`), 1.6)) throw new Stop('dialog', step);
+        await button('form', 'Yes', 'thickness'); step = 'form: Layer Stackup'; await until('!dialogs().length', 'dialog', slow / 6);
+      }
+      step = 'form: Layer Stackup'; await holds(shows(inRow));
     }
     if (o.via) await pick('Via Covering', [o.via]);
     if (o.minVia) await pick('Min via hole size/diameter', o.minVia.includes('/') ? [o.minVia] : [o.minVia, o.minVia + '/('], PCB, !o.minVia.includes('/'));
     step = 'form: assembly'; if (!await ev(`leaf('PCBA Type',${SMT}).length`)) await press(`all('#smtQuoteRef .switch-btn')`); await until(`leaf('PCBA Type',${SMT}).length===1`, 'step', slow / 2);
     await pick('PCBA Type', [o.type], SMT); await pick('Assembly Side', NAMES[o.side], SMT);
-    step = 'form: PCBA Qty'; const n = String(o.pcbaQty), qty = `all('input',row('PCBA Qty',${SMT})?.e||document.createElement('i'))`;
+    step = 'form: PCBA Qty'; const n = String(o.pcbaQty), qty = `(l=>{for(let e=l.length===1?l[0]:null;e;e=e.parentElement){const a=all('input',e); if(a.length||T(e)!=='PCBA Qty') return a} return []})(leaf('PCBA Qty',${SMT}))`;   // the box nearest to the words: the options below have boxes too
     if (!await ev(`${qty}.length`)) await pick('PCBA Qty', [n], SMT);
     else {
       await press(qty, 'option');
       if (await ev(`${qty}[0].readOnly`)) await press(`all('.el-select-dropdown__item').filter(e=>T(e)===${J(n)})`, 'option'); else { await ev(`${qty}[0].select()`); await type(n); await ev(`${qty}[0].blur()`); }
       await holds(`${qty}[0]?.value===${J(n)}`);
+    }
+    if (job.program) {   // the factory loads it: Function test, Yes, and the zip. The form charges nothing for it here; the factory quotes it after it has looked at the files
+      step = 'form: Function test'; note(step); await clear(); const R = `all('#smtQuoteRef [data-service-code="S25"]')`, box = `${R}.flatMap(r=>all('.el-select input',r))`;
+      for (const end = Date.now() + slow / 8; !await ev(`${R}.length`) && Date.now() < end;) await b.wait(150);   // the options come in late and open by themselves; a press then would close them
+      if (!await ev(`${R}.length`)) await press(`all('#smtQuoteRef .collapse-options__title')`, 'option');
+      await press(box, 'option'); await press(`all('[data-testid="smt-exclusive-option-S25-O2"]').filter(e=>T(e)==='Yes')`, 'option'); await holds(`${box}.length===1&&${box}[0].value==='Yes'`);
+      step = 'form: program'; note(step); await upload(job.program, 0, 1, '#smtQuoteRef [data-service-code="S25"] input[type=file]');
+      for (const end = Date.now() + slow; ![...sentUp.values()].includes(true); await b.wait(100)) if ([...sentUp.values()].includes(false) || Date.now() > end) throw new Stop('upload', step);
+      await holds(`(l=>l.length===1&&T(l[0]).split(' ').includes(${J(job.program)}))(${R}.flatMap(r=>all('li.file-list--item',r)))`);
     }
     if (o.remark) {   // last, so that no other choice can undo it
       step = 'form: PCB Remark'; note(step); await clear(); const pen = `leaf('PCB Remark',${PCB}).flatMap(e=>all('img',e.parentElement))`, box = `all('textarea',${PCB}).filter(e=>!e.closest('#smtQuoteRef'))`;
@@ -335,6 +342,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     await press(desc, 'option'); for (const d of o.desc) await press(`all('.el-cascader-node').filter(e=>T(e)===${J(words(d))})`, 'option');
     const says = words(await ev(`${desc}[0]?.value`) || ''), last = words(o.desc.at(-1)); if (says !== last && says !== o.desc.map(words).join(' / ')) throw new Stop('option', step);   // a name can hold a "/" itself
     step = 'quote: price'; const quoted = await still(`(/(?:^|\\n)\\s*Total Price:?\\s*(\\S+)/.exec(document.body.innerText)||[])[1]`, v => MONEY.exec(v || '')?.[1] || null, 'total');   // the cart must come to the same
+    if (job.program) { step = 'quote: program'; await until(`leaf('Function test:').length===1&&/Quote after review/.test(document.body.innerText)`, 'option', slow / 6); }   // it came along, and its price is not in the total
     await keep('quote'); step = 'the card'; if (await ask() !== true) throw new Stop('moved', step);
     b.release();   // until here the page couldn't put anything in the cart by itself
 

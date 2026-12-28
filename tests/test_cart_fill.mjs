@@ -5,9 +5,10 @@ import {fill, totalOf, sameOrder, bomParts, leftOut, uncompared, checkJob, CODES
 const T = fs.mkdtempSync(path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : process.env.TMPDIR || os.tmpdir(), 'cart-fill-')); let n = 0; after(() => fs.rmSync(T, {recursive: true, force: true, maxRetries: 5}));
 const OPT = {qty: 5, pcbaQty: 2, type: 'Economic', side: 'Top', desc: ['Research', 'DIY - HS Code 902300'], shipTo: 'Canada'}, FACTS = {layers: 2, size: [50, 30]};
 const BOM = 'Comment,Designator,Footprint,LCSC Part #\n100nF,"C1,C2",C_0402,C1525\n10k,R1,R_0402,C25744\n';
-async function run({bom = BOM, options = {}, facts = {}, ask = async () => true, rules = RULES, ...shop} = {}) {
-  const s = await startShop(shop), dir = `${T}/${n++}`, name = 'ord_0123456789_ab12', job = {dir, name, options: {...OPT, finish: 'ENIG', ...options}, facts: {...FACTS, ...facts}, chrome: process.env.SHOP_CHROME}; let asked = 0, before;
+async function run({bom = BOM, options = {}, facts = {}, program, ask = async () => true, rules = RULES, ...shop} = {}) {
+  const s = await startShop(shop), dir = `${T}/${n++}`, name = 'ord_0123456789_ab12', job = {dir, name, options: {...OPT, finish: 'ENIG', ...options}, facts: {...FACTS, ...facts}, chrome: process.env.SHOP_CHROME, ...(program ? {program} : {})}; let asked = 0, before;
   fs.mkdirSync(dir); fs.writeFileSync(`${dir}/${name}.zip`, 'PK-board'); fs.writeFileSync(`${dir}/bom.csv`, bom); fs.writeFileSync(`${dir}/cpl.csv`, 'Designator\nC1\n');
+  if (program) fs.writeFileSync(`${dir}/${program}`, 'PK-program');
   const r = await fill(job, {profile: `${T}/p${n}`, rules, slow: 2500, settle: 20, at: s.at, chromeArgs: s.chromeArgs, ask: async () => { asked++; before = s.added.length; return ask(); }}); s.close();
   const log = fs.existsSync(`${dir}/log.txt`) ? fs.readFileSync(`${dir}/log.txt`, 'utf8') : '';
   assert.deepEqual(s.hits.filter(h => /pay|checkout|passport/i.test(h)), [], 'a pay, checkout or sign-in request reached the shop');
@@ -25,6 +26,14 @@ test('a full order: every choice made, the cart read back', {timeout: 60e3}, asy
   assert.ok(!JSON.stringify(r).includes('other') && fs.readFileSync(`${dir}/cart-before.txt`, 'utf8').includes('other_board'));   // what was in the cart is for the owner's folder only
   for (const f of fs.readdirSync(dir).filter(f => /^(log|cart|form|quote)/.test(f))) assert.equal(fs.statSync(`${dir}/${f}`).mode & 0o77, 0, f);
 });
+const PROG = {program: 'program.zip', options: {type: 'Standard'}};
+test('a program for the chip goes along: Function test is on, the zip is with the factory, also when the options start closed', {timeout: 60e3}, async () => {
+  for (const {r, s, log} of await Promise.all([run(PROG), run({...PROG, flaw: 'program shut'})])) {
+    assert.equal(r.state, 'filled', JSON.stringify(r) + log); assert.equal(s.added[0].spec.test, 'Yes'); assert.equal(s.added[0].spec.program, 'program.zip');
+    assert.equal(s.sent.length, 4); assert.match(String(s.sent[1]), /name="file"; filename="program\.zip"[^]*PK-program[^]*smtPersonalExtra/);
+  }
+  const {s} = await run({options: {type: 'Standard'}}); assert.equal(s.added[0].spec.test, undefined); assert.equal(s.sent.length, 3);   // none in the job: the box is left alone
+});
 test('the remark goes to the board, also when the assembly has a box of its own', {timeout: 60e3}, async () => {
   const {r, s, log} = await run({flaw: 'other remark', options: {remark: 'Please keep U1 as drawn.'}}); assert.equal(r.state, 'filled', log); assert.equal(s.added[0].spec.remark, 'Please keep U1 as drawn.'); assert.equal(s.added[0].spec.pcbaRemark, undefined);
 });
@@ -35,8 +44,8 @@ test('baking asked about, whether or not its Confirm saves, and a part the owner
 });
 test('good orders on a slow or restless page', {timeout: 120e3}, async () => {
   const other = {name: 'other_board', a: '$9.99', b: '$8.88'}, C = BOM.replaceAll('C_0402', 'C0402').replaceAll('R_0402', 'C0603');
-  const jobs = [{flaw: 'baking slow'}, {flaw: 'late rows'}, {flaw: 'slow items', cart: [other]}, {flaw: 'clock'}, {flaw: 'clock', cart: [other]}, {flaw: 'asks late', cart: [other]}, {flaw: 'lost upload'}, {flaw: 'no page once', cart: [other]}, {cart: [other], old: [{name: 'ord_0123456789_zz99_Y3', a: '$1.00', b: '$2.00'}]}, {found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, {bom: C.replace('LCSC Part #', 'Supplier Part').replace('C25744', 'c25744')}], all = [];
-  await Promise.all([1, 2, 3, 4].map(async () => { for (let j; (j = jobs.shift());) all.push(await run(j)); })); assert.equal(all.length, 11);   // four at a time: eleven Chromes took over 2 GB
+  const jobs = [{flaw: 'baking slow'}, {flaw: 'late rows'}, {flaw: 'slow items', cart: [other]}, {flaw: 'clock'}, {flaw: 'clock', cart: [other]}, {flaw: 'asks late', cart: [other]}, {flaw: 'lost upload'}, {flaw: 'no page once', cart: [other]}, {cart: [other], old: [{name: 'ord_0123456789_zz99_Y3', a: '$1.00', b: '$2.00'}]}, {found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, {flaw: 'asks after', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, {flaw: 'layup row', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, {flaw: 'layup row', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, {bom: C.replace('LCSC Part #', 'Supplier Part').replace('C25744', 'c25744')}], all = [];
+  await Promise.all([1, 2, 3, 4].map(async () => { for (let j; (j = jobs.shift());) all.push(await run(j)); })); assert.equal(all.length, 14);   // four at a time: eleven Chromes took over 2 GB
   for (const {r, s, log} of all) { assert.equal(r.state, 'filled', JSON.stringify(r) + log); assert.equal(s.added.length, 1, log); }
 });
 test('a part the BOM gives no factory number for is named, with the number the factory matched', {timeout: 60e3}, async () => {
@@ -77,6 +86,10 @@ const STOPS = {
   'its layup dialog for another number of layers': [{flaw: 'other layers', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'dialog', 'form: Layer Stackup'],
   'a layup its form does not show as taken': [{flaw: 'layup lost', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'option', 'form: Layer Stackup'],
   'a layup that is not offered': [{found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-9999'}}, 'option', 'form: Layer Stackup'],
+  'a layup that is not in the row on its form': [{flaw: 'layup row missing', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'option', 'form: Layer Stackup'],
+  'another thickness, its layups in a row on the form': [{flaw: 'layup row thin', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
+  'a layup dialog that stays open': [{flaw: 'layup stays', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'dialog', 'form: Layer Stackup'],
+  'a layup dialog that stays open after the Yes': [{flaw: 'layup stays', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
   'a file its page never takes': [{flaw: 'deaf upload'}, 'upload', 'upload'],
   'a cart that never asks for its list': [{flaw: 'never asks'}, 'cart', 'cart before'],
   'another thickness': [{flaw: 'thin', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
@@ -112,6 +125,14 @@ const STOPS = {
   'a page that saves by itself before the card is asked about': [{flaw: 'saves early'}, 'refused', /^(placements|quote|the card)/],
   'a save that would change another item': [{flaw: 'other item'}, 'refused', 'quote: SAVE TO CART', true],
   'a save that hands the order to the staff': [{flaw: 'staff'}, 'refused', 'quote: SAVE TO CART', true],
+  'a form without the box for a program': [{...PROG, flaw: 'program none'}, 'option', 'form: Function test'],
+  'a Function test that does not take': [{...PROG, flaw: 'program deaf'}, 'option', 'form: Function test'],
+  'a program the factory refuses': [{...PROG, flaw: 'program refused'}, 'upload', 'form: program'],
+  'a program the form does not show': [{...PROG, flaw: 'program unseen'}, 'option', 'form: program'],
+  'another program than ours': [{...PROG, flaw: 'program other'}, 'option', 'form: program'],
+  'a program gone by the price page': [{...PROG, flaw: 'program lost'}, 'option', 'quote: program'],
+  'a program on Economic, which has no box for it': [{program: 'program.zip'}, 'options', 'start'],
+  'an upload of a program that is not listed': [{...PROG, rules: RULES.filter(x => x.path !== CALL.program)}, 'refused', 'form: program'],
   'a request that is not listed': [{rules: RULES.filter(x => x.path !== CALL.lists)}, 'refused', /^(files: Process|to parts)/],
 };
 test('everything else stops', {timeout: 240e3}, async () => {
