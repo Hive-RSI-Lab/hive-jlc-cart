@@ -65,7 +65,7 @@ test('the question about a chip is answered when the config names it and nothing
 });
 test('a note that asks nothing is printed and closed, one after another', {timeout: 120e3}, async () => {
   const {status, out, s} = await run({flaw: 'note twice', args: LOOK}); assert.equal(status, 0, out); assert.equal(s.added.length, 0);
-  assert.match(out, /^note Footprints and models of C1525 will be completed after the order paid\./m, out); assert.match(out, /^note The board size is modified due to the edge rails\./m, out); assert.match(out, /quote ship-to CA Canada/, out);
+  assert.match(out, /^note Footprints and models of C1525 will be completed after the order paid\./m, out); assert.match(out, /^note Footprints and models of C25744, C25803 will be completed after the order paid\./m, out); assert.match(out, /quote ship-to CA Canada/, out);
 });
 test('an agree that is not in pairs stops before anything is opened', {timeout: 60e3}, async () => {
   for (const agree of [['I have read the design guide.'], [['', 'I have read the design guide.']], 'RP2350']) { const {status, stop, s} = await run({config: {agree}}); assert.equal(status, 1); assert.match(stop || '', /^agree: write it as pairs/); assert.deepEqual(s.hits, []); }
@@ -113,6 +113,8 @@ const STOPS = {
   'a box that does not tick': [{flaw: 'guide deaf', args: LOOK, config: {agree: GUIDE}}, /: pressed, but the box does not show as ticked$/],
   'a question that stays open': [{flaw: 'guide stuck', args: LOOK, config: {agree: GUIDE}}, /: confirmed, but the question is still open$/],
   'a note over the drawing that does not close': [{flaw: 'note stuck'}, /^the shop's note "Footprints and models of C1525 .*": closed, but it is still open$/],
+  'a note over the drawing that swaps a part': [{flaw: 'note swap'}, /^the shop says something new over the drawing: "C1525 is out of stock\. It has been replaced by C99999, which adds \$4\.10 to your order\./],
+  'the note it knows, with a swapped part at its end': [{flaw: 'note and more'}, /^the shop says something new over the drawing: "Footprints and models of C1525 .* C99999, which adds \$4\.10 to your order\./],
   'a note over the drawing that asks for something': [{flaw: 'note asks'}, /^NEXT: something covers it: Footprints and models of C1525/],
   'a description it does not have': [{config: {desc: ['Research', 'Toys']}}, /^no description option Toys/],
 };

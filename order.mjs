@@ -158,14 +158,16 @@ if (await b.ev(`[...document.querySelectorAll('.el-dialog,.el-message-box')].som
   const may = new Set((c.dnp || []).flatMap(x => x.split(',').map(d => d.trim()))), extra = short.filter(x => !x || x.split(',').some(d => !may.has(d))); if (extra.length || !short.length) await die('parts JLC would drop, not named in dnp: ' + (extra.join(' ; ') || '(none listed)'));
   console.log('do not place', await realClick(b, `[...document.querySelectorAll('.el-dialog button,.el-message-box button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Do not place').pop()`)); await sleep(6000); await agrees(); }
 await sleep(14000);
-// Over the drawing the shop may lay a note that asks nothing: its only button is the X. "Footprints and models of C52677965 will be completed after the order paid. Note: The preview shown by the placeholder ..."
-// (28 Dec 2026). It is printed, kept as a picture and closed, because it lies on NEXT. Anything with a box to fill, a tick, a link or another button is a question, and the next NEXT stops on it.
+// Over the drawing the shop may lay a note whose only button is the X. One is known: it has yet to draw a part (28 Dec 2026). That one asks nothing and costs a day, so it is printed, kept as a
+// picture and closed, because it lies on NEXT. Any other text stops the run: it can say that a part was swapped, or costs more. One with a box, a tick, a link or another button is a question, and the next NEXT stops on it.
+const DRAWN = /^Footprints and models of C\d+(?:[ ,;]+C\d+)* will be completed after the order paid\. Note: The preview shown by the placeholder, for reference only\. Note: The PCBA build time adds one more day to design the footprints and models\.$/;
 for (let n = 1; n <= 5; n++) {
   const X = `.el-dialog__headerbtn,.el-message-box__headerbtn`, own = `dialogs().filter((d,i,a)=>a.length===1&&T(d)&&all(${q(X)},d).length===1&&!all('button,.el-button,[role=button],input,textarea,select,a,.el-checkbox,.el-radio',d).some(e=>!e.matches(${q(X)})))`;
   if (!await ev(`${own}.length`)) break;
-  const said = await ev(`T(${own}[0])`); step = `the shop's note "${said.slice(0, 200)}"`; await b.shot(`${outDir}/note-${n}.png`);
+  const said = await ev(`T(${own}[0])`), words = said.replace(/^× | ×$/g, ''); step = `the shop's note "${words.slice(0, 200)}"`; await b.shot(`${outDir}/note-${n}.png`);
+  if (!DRAWN.test(words)) await die(`the shop says something new over the drawing: "${words.slice(0, 600)}"`);
   await press(`${own}.flatMap(d=>all(${q(X)},d))`); if (!await until(`!${own}.some(d=>T(d)===${q(said)})`)) await die(`${step}: closed, but it is still open`);
-  console.log('note', said); await sleep(1000); }
+  console.log('note', words); await sleep(1000); }
 await b.ev('window.scrollTo(0,0)'); await sleep(500); await dump('place');
 // parts on the back only show under the Bottom button; shoot that view too, then go back to Top. Looking changes nothing in the order.
 if (c.side === 'Both') { const view = v => realClick(b, `[...document.querySelectorAll('button,div,span,label')].filter(x=>x.offsetParent&&x.children.length===0&&x.innerText&&x.innerText.trim()==='${v}').pop()`);
