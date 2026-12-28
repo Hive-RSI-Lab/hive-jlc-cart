@@ -92,6 +92,7 @@ const STOPS = {
   'a layup that is not in its dialog': [{...FOUR, config: {stackup: 'JLC04161H-9999'}}, /^Layer Stackup = JLC04161H-9999: not on the page/],
   'a layup that is not in its row': [{...FOUR, flaw: 'layup row missing', config: {stackup: 'JLC04161H-7628'}}, /^Layer Stackup = JLC04161H-7628: not on the page/],
   'a layup of another thickness': [{...FOUR, flaw: 'thin', config: {stackup: 'JLC04161H-1080B'}}, /^Layer Stackup = JLC04161H-1080B: the form is set to 1\.6 mm and the shop asks/],
+  'a layup that fits the usual thickness and not the one that was picked': [{...FOUR, config: {stackup: 'JLC04161H-1080B', picks: [['PCB Thickness', '1.2mm']]}}, /^Layer Stackup = JLC04161H-1080B: the form is set to 1\.2 mm and the shop asks/],
   'a layup dialog that stays open': [{...FOUR, flaw: 'layup stays', config: {stackup: 'JLC04161H-7628'}}, /^Layer Stackup = JLC04161H-7628: its dialog did not close$/],
   'a layup dialog that stays open after the Yes': [{...FOUR, flaw: 'layup stays', config: {stackup: 'JLC04161H-1080B'}}, /^Layer Stackup = JLC04161H-1080B: answered Yes, but a dialog is still open: Layer Stackup/],
   'a file its page never takes': [{flaw: 'deaf upload'}, /^gerber upload did not finish/],
@@ -116,6 +117,8 @@ const STOPS = {
   'a note over the drawing that swaps a part': [{flaw: 'note swap'}, /^the shop says something new over the drawing: "C1525 is out of stock\. It has been replaced by C99999, which adds \$4\.10 to your order\./],
   'the note it knows, with a swapped part at its end': [{flaw: 'note and more'}, /^the shop says something new over the drawing: "Footprints and models of C1525 .* C99999, which adds \$4\.10 to your order\./],
   'a note over the drawing that asks for something': [{flaw: 'note asks'}, /^NEXT: something covers it: Footprints and models of C1525/],
+  'a note over the drawing with a box to tick': [{flaw: 'note box'}, /^NEXT: something covers it: Footprints and models of C1525/],
+  'a note over the drawing with a link': [{flaw: 'note link'}, /^NEXT: something covers it: Footprints and models of C1525/],
   'a description it does not have': [{config: {desc: ['Research', 'Toys']}}, /^no description option Toys/],
 };
 test('everything else stops with nothing in the cart', {timeout: 420e3}, async () => {
