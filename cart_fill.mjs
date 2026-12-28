@@ -6,9 +6,10 @@
 // - all choices are read again before the form is left, the factory's parts are held against the BOM, and the cart's line against the order.
 // Started by core/cartrun.py, which holds the locks, checks the card and the files' hash, and writes the job. Not a command for an agent.
 //   stdin   line 1: the job {dir, name, options, facts}, `program` when the factory loads one (a zip in `dir`, for the form's Function test), and `chrome` when it is not the google-chrome of this machine (core/shopchrome.py has hashed it); after READY on stdout a second line, "go", or the cart is left alone
-//   stdout  READY just before the save, then one line of JSON: {state, code, step, items, total, currency, layers, size, baking, unchecked, maybe}
+//   stdout  READY just before the save, then one line of JSON: {state, code, step, items, total, currency, layers, size, baking, unchecked, later, maybe}
 //           unchecked, with "filled" only: the parts placed that the BOM gives no factory number for, so nobody compared them: [{names: ["R1"], match: "C25744"}],
 //           match being the number the factory chose by itself, null when its table shows none or more than one
+//           later: what `total` leaves out, because the factory prices it after it has looked at the files: ["Function test"] when it loads a program, else the key isn't there
 // What the page said (names, prices of other items) goes only to files in `dir`, the owner's own folder.
 import fs from 'node:fs'; import path from 'node:path'; import readline from 'node:readline'; import {fileURLToPath} from 'node:url';
 import {openGuarded, Ended} from './cart_guard.mjs'; import {resolveShipTo, pageCountry} from './shipto.mjs'; import {signedInUrl} from './signed.mjs'; import {SHOP_RULES} from './cart_list.mjs'; import {CONF} from './paths.mjs';
@@ -342,7 +343,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     await press(desc, 'option'); for (const d of o.desc) await press(`all('.el-cascader-node').filter(e=>T(e)===${J(words(d))})`, 'option');
     const says = words(await ev(`${desc}[0]?.value`) || ''), last = words(o.desc.at(-1)); if (says !== last && says !== o.desc.map(words).join(' / ')) throw new Stop('option', step);   // a name can hold a "/" itself
     step = 'quote: price'; const quoted = await still(`(/(?:^|\\n)\\s*Total Price:?\\s*(\\S+)/.exec(document.body.innerText)||[])[1]`, v => MONEY.exec(v || '')?.[1] || null, 'total');   // the cart must come to the same
-    if (job.program) { step = 'quote: program'; await until(`leaf('Function test:').length===1&&/Quote after review/.test(document.body.innerText)`, 'option', slow / 6); }   // it came along, and its price is not in the total
+    if (job.program) { step = 'quote: program'; await until(`leaf('Function test:').length===1&&/Quote after review/.test(document.body.innerText)`, 'option', slow / 6); out.later = ['Function test']; }   // it came along, and its price is not in the total
     await keep('quote'); step = 'the card'; if (await ask() !== true) throw new Stop('moved', step);
     b.release();   // until here the page couldn't put anything in the cart by itself
 

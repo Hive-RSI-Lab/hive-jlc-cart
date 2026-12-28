@@ -30,6 +30,7 @@ const PROG = {program: 'program.zip', options: {type: 'Standard'}};
 test('a program for the chip goes along: Function test is on, the zip is with the factory, also when the options start closed', {timeout: 60e3}, async () => {
   for (const {r, s, log} of await Promise.all([run(PROG), run({...PROG, flaw: 'program shut'})])) {
     assert.equal(r.state, 'filled', JSON.stringify(r) + log); assert.equal(s.added[0].spec.test, 'Yes'); assert.equal(s.added[0].spec.program, 'program.zip');
+    assert.deepEqual(r.later, ['Function test'], 'the result says what its total leaves out');
     assert.equal(s.sent.length, 4); assert.match(String(s.sent[1]), /name="file"; filename="program\.zip"[^]*PK-program[^]*smtPersonalExtra/);
   }
   const {s} = await run({options: {type: 'Standard'}}); assert.equal(s.added[0].spec.test, undefined); assert.equal(s.sent.length, 3);   // none in the job: the box is left alone
