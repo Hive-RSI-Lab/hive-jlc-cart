@@ -36,8 +36,15 @@ export const besides = js => `(()=>{const own=${js}.flatMap(d=>leaf('Layer Stack
 export const THICKNESS = `(()=>{const R=row('PCB Thickness',${PCB}); if(!R) return null; const a=[...new Set(all('*',R.e).filter(e=>/^[\\d.]+ ?mm$/.test(T(e))&&!off(e)&&dark(e)).map(T))]; return a.length===1?parseFloat(a[0]):null})()`;
 // Some layups come out a little thicker or thinner than the form says, and the shop asks: "... is 1.6542mm(tolerance ±10%), not 1.6mm. If you cannot
 // accept this difference of 0.05mm ...". Yes is right while every thickness it names is within 10% of the form's, and the difference it names is too.
+// It is right for that question alone: with any other number, a price or a delay in it, the shop asks for something else as well.
+const MORE = /\d|[$€£¥₹]|\b(fees?|charg(e|es|ed)|costs?|pric(e|es|ed|ing)|pay(s|ing|ments?)?|paid|surcharges?|extra|additional|more|refund(s|ed)?|discount(s|ed)?|USD|EUR|GBP|CAD|AUD|CNY|RMB|days?|hours?|weeks?|delay(s|ed)?)\b/i;
 export function smallDifference(text, mm) {
+  if (MORE.test(text.replace(/\bJLC[0-9A-Z]+(-[0-9A-Z]+)*\b|±\s*10\s*%|(?<![\d.])\d+(\.\d+)?\s*mm\b/gi, ' '))) return false;
   const GAP = /difference(?: of| is|:)?\s*([\d.]+)\s*mm/gi, near = v => v <= mm * 0.1 + 1e-9;
   const said = [...text.replace(GAP, '').matchAll(/([\d.]+)\s*mm/gi)].map(m => +m[1]), gaps = [...text.matchAll(GAP)].map(m => +m[1]);
   return said.length > 0 && said.every(v => near(Math.abs(v - mm))) && gaps.every(near);
 }
+
+// An amount of money as the shop writes it, and the quote page's total: null until there is one ("--", "$0.00").
+export const MONEY = /^(?:US|CA|AU|C|A)?[$€£]\s?((?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d\d)$/;
+export const TOTAL = `(t=>${MONEY}.test(t)&&/[1-9]/.test(t)?t:null)((/(?:^|\\n)\\s*Total Price:?\\s*(\\S+)/.exec(document.body.innerText)||[])[1]||'')`;

@@ -4,11 +4,11 @@ import assert from 'node:assert'; import fs from 'node:fs'; import os from 'node
 import {spawnSync} from 'node:child_process'; import {fileURLToPath} from 'node:url';
 const mod = path.dirname(path.dirname(fileURLToPath(import.meta.url))), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jlc-out-'));
 try {
-  for (const f of ['orders.mjs', 'cartrm.mjs', 'order.mjs', 'freight.mjs', 'signed.mjs', 'shipto.mjs', 'form.mjs', 'jlc-countries.json']) fs.copyFileSync(`${mod}/${f}`, `${dir}/${f}`);
+  for (const f of ['orders.mjs', 'cartrm.mjs', 'order.mjs', 'freight.mjs', 'signed.mjs', 'shipto.mjs', 'form.mjs', 'parts.mjs', 'jlc-countries.json']) fs.copyFileSync(`${mod}/${f}`, `${dir}/${f}`);
   fs.writeFileSync(`${dir}/lib.mjs`, `export const sleep = async () => {}, realClick = async () => {}, upload = async () => {}, record = () => null;
 const on = () => { console.log('WENT ON'); process.exit(9); };
 export const signedIn = async () => ({goto: async () => {}, shot: async () => {}, close: async () => {}, cdp: on, ev: async q => q === 'location.href' ? process.env.AT : on()});\n`);
-  fs.writeFileSync(`${dir}/c.json`, JSON.stringify({dir, shipTo: 'Canada'}));
+  fs.writeFileSync(`${dir}/bom.csv`, 'Designator,LCSC Part #\nR1,C25744\n'); fs.writeFileSync(`${dir}/c.json`, JSON.stringify({dir, shipTo: 'Canada', bom: 'bom.csv', desc: ['Research', 'DIY - HS Code 902300']}));
   for (const [tool, args, page, stop] of [['orders.mjs', [`${dir}/out`], 'https://jlcpcb.com/user-center/orders/', 2], ['cartrm.mjs', [], 'https://cart.jlcpcb.com/shopcart/cart', 1], ['order.mjs', [`${dir}/c.json`], 'https://cart.jlcpcb.com/quote', 1],
     ['freight.mjs', ['--ship-to', 'Canada', '--gerber', 'x.zip', '100'], 'https://cart.jlcpcb.com/quote', 1]]) {
     const run = at => spawnSync(process.execPath, [`${dir}/${tool}`, ...args], {env: {HOME: dir, PATH: process.env.PATH, AT: at}, encoding: 'utf8', timeout: 20000});

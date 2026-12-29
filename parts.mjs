@@ -55,7 +55,7 @@ export function bomParts(text) {
 const numbers = (match, want) => [...new Set(match.join(' ').match(/\bC[1-9]\d{2,}\b/g) || match.filter(t => PART.test(t)))].filter(t => t === want || !SIZES.test(t));
 // The factory's table of parts held against the BOM. rows: ROWS, read from the page. `left` is what it leaves out, `wrong` what is not as the BOM and `dnp` have it,
 // in words: a part missing, unknown, there twice, swapped, or placed though dnp says not to.
-const namesIn = t => t.split(/[,;\s]+/).filter(Boolean);
+export const namesIn = t => t.split(/[,;\s]+/).filter(Boolean);
 export function compare(rows, bom, dnp) {
   const placed = new Set(), not = new Set(), may = new Set(dnp.flatMap(namesIn)), wrong = []; if (!bom.size) return {left: [], wrong: ['the BOM has no column of designators this can read (it reads a CSV)']};
   for (const r of rows) {
@@ -73,6 +73,29 @@ export function compare(rows, bom, dnp) {
   }
   const left = [...bom.keys()].filter(d => !placed.has(d));
   return {left, wrong: [...wrong, ...left.filter(d => !may.has(d)).map(d => `${d} is ${not.has(d) ? 'not ticked' : 'missing'}`), ...[...may].filter(d => placed.has(d)).map(d => `${d} is placed, though it was to be left out`)]};
+}
+// The next page draws the board and lists what goes on it, one side at a time ("Top Designator", "JLCPCB Part #", Comment, Footprint; read on 28 Dec 2026).
+// The side on show ('' while there is no such list) and its rows; `open`: an empty box beside a part.
+export const PLACED = `(()=>{const at=re=>[...new Set(all('th').filter(h=>re.test(T(h))).map(h=>h.cellIndex))],who=at(/^(Top|Bottom) Designator$/),no=at(/^JLCPCB Part ?#$/),box=r=>all('.el-checkbox__input',r); return {side:(all('th').map(h=>/^(Top|Bottom) Designator$/.exec(T(h))).find(Boolean)||[])[1]||'',list:all('tbody tr').filter(r=>r.children.length>1||box(r).length).map(r=>({names:who.map(i=>r.children[i]?T(r.children[i]):'').join(','),part:no.length===1&&r.children[no[0]]?T(r.children[no[0]]):'',open:box(r).some(i=>!i.classList.contains('is-checked'))}))}})()`;
+// The list of the whole board. `view(side)` shows that side and gives PLACED once it holds still; `view()` gives it as the page came. The other side is looked at too for a
+// board with parts on both, and when a part is missing from the first: nobody has seen yet which side the page starts on for a board with parts on the back only.
+export async function allPlaced(view, both, rows, may) {
+  const {side, list} = await view(), whole = [...list]; if (!both && !misplaced(list, rows, may).some(w => w.endsWith(' is missing'))) return whole;
+  for (const other of ['Top', 'Bottom']) if (other !== side) { const v = await view(other); if (v.side === other) whole.push(...v.list); }
+  if (side) await view(side); return whole;
+}
+// That list held against the parts page before it, in words: every part ticked there is on it once, with the number it was matched with, and no other part is. `may`: the parts that may be on it or not.
+export function misplaced(list, rows, may = new Set()) {
+  const was = new Map(rows.flatMap(r => namesIn(r.names).map(d => [d, r]))), seen = new Set(), wrong = [];
+  for (const {names, part, open} of list) {
+    if (open) wrong.push(`${names || 'a row without a designator'} has an empty box beside it`);
+    for (const d of namesIn(names)) {
+      if (seen.has(d)) wrong.push(`${d} is there twice`); seen.add(d); const r = was.get(d), no = r ? numbers(r.match, part) : [];
+      if (!r?.ticks[0] && !may.has(d)) wrong.push(`${d} was not ticked`);
+      else if (part ? !no.includes(part) : no.length && r.ticks[0]) wrong.push(`${d} was matched with ${no.join(', ') || r?.match.join(' ') || 'nothing'}, and here it is ${part || 'without a number'}`);
+    }
+  }
+  return [...wrong, ...[...was].filter(([d, r]) => r.ticks[0] && !seen.has(d) && !may.has(d)).map(([d]) => `${d} is missing`)];
 }
 // The parts it leaves out when those are exactly `dnp`; null when anything else differs.
 export const leftOut = (rows, bom, dnp) => { const {left, wrong} = compare(rows, bom, dnp); return wrong.length ? null : left; };

@@ -1,6 +1,6 @@
 // A stand-in shop on this machine that tries to get out of the list: every try must be refused before it reaches the shop, and must end the run.
 // Real Chrome, throwaway profile, the shop's real host names pointed at 127.0.0.1. Nothing goes to the internet.
-import assert from 'node:assert'; import {test, before, after} from 'node:test'; import http from 'node:http'; import https from 'node:https'; import http2 from 'node:http2'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import assert from 'node:assert'; import {test, before, after} from 'node:test'; import http from 'node:http'; import https from 'node:https'; import http2 from 'node:http2'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import rl from 'node:readline';
 import {execFileSync, spawn, spawnSync} from 'node:child_process'; import {createHash, X509Certificate} from 'node:crypto'; import {fileURLToPath} from 'node:url';
 import {openGuarded} from '../cart_guard.mjs'; import {lockProfile} from '../lock.mjs';
 const mod = path.dirname(path.dirname(fileURLToPath(import.meta.url))), H = 'cart.jlcpcb.com', S = 'jlcpcb.com', E = 'evil.example.com';
@@ -206,15 +206,23 @@ test('a run that froze while it took the lock does not take it from the next one
   await done; assert.match(out, /left it/); mine();
 });
 // A power cut can leave an empty owner, and an empty heir-1 with it: after a takeover the two are one file. Both copies of the lock clear them after 10 s.
+// The six are up before they are told to try, and nobody lets go before the last has answered. So on a busy machine a late one can't find it free again.
 test('an old empty owner file is cleared, a fresh one is left', {timeout: 60e3}, async () => {
   const files = [`${mod}/lock.mjs`, path.join(mod, '../dash/tools/web_sites.mjs')].filter(f => fs.existsSync(f));
-  for (const [k, file] of files.entries()) for (const names of [['owner'], ['owner', 'heir-1']]) {
-    const p = `${dir}/hollow${k}${names.length}`, old = new Date(Date.now() - 60e3); fs.mkdirSync(`${p}.lock`); for (const x of names) fs.writeFileSync(`${p}.lock/${x}`, '');
-    const run = at => new Promise(r => { const c = spawn(process.execPath, ['--input-type=module', '-e', `import {lockProfile} from '${file}'; while (Date.now() < ${at}); const f = lockProfile('${p}'); console.log(!!f); setTimeout(() => f?.(), 1500);`], {stdio: ['ignore', 'pipe', 'inherit']}); let o = ''; c.stdout.on('data', d => o += d); c.once('exit', () => r(o.trim())); });
-    assert.equal(await run(0), 'false', `${file} took a fresh one`); assert(fs.existsSync(`${p}.lock/owner`));
-    for (const x of names) fs.utimesSync(`${p}.lock/${x}`, old, old); fs.utimesSync(`${p}.lock`, old, old);
-    const at = Date.now() + 1000, got = await Promise.all([...Array(6)].map(() => run(at))); assert.equal(got.filter(x => x === 'true').length, 1, `${file} ${names}: ${got}`);
-    assert.deepEqual(fs.readdirSync(dir).filter(x => x.startsWith(path.basename(p))), []);
+  for (const [k, file] of files.entries()) {
+    const kids = [...Array(6)].map(() => { const c = spawn(process.execPath, ['--input-type=module', '-e', `import {lockProfile} from '${file}'; import rl from 'node:readline'; let f; console.log('up');
+      for await (const l of rl.createInterface({input: process.stdin})) { const [p, t] = l.split(' '); if (t) { while (Date.now() < +t); f = lockProfile(p); } else { f?.(); f = null; } console.log(!!f); }`], {stdio: ['pipe', 'pipe', 'inherit']});
+      const said = rl.createInterface({input: c.stdout})[Symbol.asyncIterator](), hear = async () => (await said.next()).value; return {c, up: hear(), say: l => { c.stdin.write(`${l}\n`); return hear(); }}; });
+    try {
+      await Promise.all(kids.map(x => x.up));
+      for (const names of [['owner'], ['owner', 'heir-1']]) for (let i = 0; i < 40; i++) {
+        const p = `${dir}/hollow${k}${names.length}-${i}`, old = new Date(Date.now() - 60e3); fs.mkdirSync(`${p}.lock`); for (const x of names) fs.writeFileSync(`${p}.lock/${x}`, '');
+        if (!i) { assert.equal(await kids[0].say(`${p} 1`), 'false', `${file} took a fresh one`); assert(fs.existsSync(`${p}.lock/owner`)); }
+        for (const x of names) fs.utimesSync(`${p}.lock/${x}`, old, old); fs.utimesSync(`${p}.lock`, old, old);
+        const at = Date.now() + 20, got = await Promise.all(kids.map(x => x.say(`${p} ${at}`))); assert.equal(got.filter(x => x === 'true').length, 1, `${file} ${names}: ${got}`);
+        await Promise.all(kids.map(x => x.say('free'))); assert.deepEqual(fs.readdirSync(dir).filter(x => x.startsWith(path.basename(p))), []);
+      }
+    } finally { for (const {c} of kids) c.kill('SIGKILL'); }
   }
 });
 // `ulimit -f 0` stops every file at 0 bytes, as a full disk does. An empty name in the folder would keep the profile shut for good.

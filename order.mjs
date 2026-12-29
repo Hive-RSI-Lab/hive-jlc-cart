@@ -5,13 +5,25 @@
 import fs from 'node:fs';
 import {signedIn, upload, sleep, realClick, record} from './lib.mjs';
 import {resolveShipTo, setCountry, pageCountry} from './shipto.mjs'; import {signedInUrl} from './signed.mjs';
-import {PCB, LIB, choice, taken, middle, layupDialog, besides, THICKNESS, smallDifference} from './form.mjs';
+import {PCB, LIB, choice, taken, middle, layupDialog, besides, THICKNESS, smallDifference, TOTAL} from './form.mjs';
+import {ROWS, PLACED, bomParts, namesIn, compare, allPlaced, misplaced} from './parts.mjs';
 const c = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const nosave = process.argv.includes('--nosave');
+// A name or a flag this script doesn't know would be dropped without a word: the board would be made another way than its config says, and "--no-save" would save.
+const KNOWN = ['dir', 'shipTo', 'gerber', 'bom', 'cpl', 'qty', 'pcbaQty', 'type', 'side', 'finish', 'inner', 'via', 'minVia', 'picks', 'stackup', 'remark', 'dnp', 'tick', 'agree', 'desc'], WITH = ['--ship-to', '--record', '--probe', '--probe-all'];
+const strange = Object.keys(c).filter(k => !KNOWN.includes(k)), flags = process.argv.slice(3).filter((a, i, l) => a !== '--nosave' && !WITH.includes(a) && !WITH.includes(l[i - 1]));
+if (strange.length) { console.log(`STOP config: no such name here: ${strange.join(', ')}. The names it knows: ${KNOWN.join(', ')}. Any other row of the form goes in picks, by its label.`); process.exit(1); }
+if (flags.length) { console.log(`STOP no such option here: ${flags.join(' ')}. The ones it knows: --nosave ${WITH.join(' ')}`); process.exit(1); }
 const si = process.argv.indexOf('--ship-to');
 let shipTo; try { shipTo = resolveShipTo(si > 0 ? process.argv[si + 1] : c.shipTo); } catch (e) { if (!e.ask) throw e; console.log('ASK', e.message); process.exit(2); }
 if ((c.remark || '').length > 200) { console.log(`STOP PCB Remark: the shop's box holds 200 characters and this note has ${c.remark.length}. Shorten it.`); process.exit(1); }   // core/cartpack.py has the same limit for order cards
 if (c.agree && !(Array.isArray(c.agree) && c.agree.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string' && x.trim())))) { console.log('STOP agree: write it as pairs, [["RP2350", "I have read the design guide."]]'); process.exit(1); }
+if (!nosave && !(Array.isArray(c.desc) && c.desc.length)) { console.log('STOP desc: a run that saves needs what the product is, for customs, in the words of the shop\'s own list: ["Research", "DIY - HS Code 902300"]'); process.exit(1); }
+// The parts that may be left out, and what the BOM asks for (parts.mjs). A BOM that can't be read, or a part it names no one number for, stops here: the shop's table could not be held against it.
+const may = new Set((c.dnp || []).flatMap(namesIn)); let offered; try { offered = bomParts(fs.readFileSync(`${c.dir}/${c.bom}`, 'utf8')); } catch (e) { console.log('STOP bom:', e.message); process.exit(1); }
+if (!offered.size) { console.log('STOP bom: it has no column of designators this can read (it reads a CSV)'); process.exit(1); }
+const vague = [...offered].filter(([d, no]) => no === '?' && !may.has(d)).map(([d]) => d || 'a row without a designator');
+if (vague.length) { console.log(`STOP bom: which part goes on ${vague.join(', ')} can't be told: more than one number or row, a number not written like C25744, or marked as not fitted. Correct the BOM, or name it in dnp.`); process.exit(1); }
 const ri = process.argv.indexOf('--record'); const recOut = ri > 0 ? process.argv[ri + 1] : null;
 const outDir = c.dir + '/run'; fs.mkdirSync(outDir, {recursive: true});
 const b = await signedIn();
@@ -52,6 +64,10 @@ if (c.qty) { step = `PCB Qty = ${c.qty}`; await press(`all('.qtySelect')`); awai
 // picks: any other row of the form, by its label: [["Gold Fingers", "Yes"]]. The thickness and the outer copper go before the layup, because changing them clears it.
 const first = ['PCB Thickness', 'Outer Copper Weight'], picks = c.picks || [];
 for (const [label, opt] of picks) if (first.includes(label)) await pick(label, [opt]);
+// The form usually opens at 1.6 mm. The config names any other thickness, so a form that opens at one nobody named stops the run.
+const thick = parseFloat(picks.find(([label]) => label === 'PCB Thickness')?.[1] ?? 1.6); step = `PCB Thickness = ${thick}mm`;
+await away(); if (!await until(`${THICKNESS}===${thick}`)) await die(`PCB Thickness: the form is set to ${await ev(THICKNESS) ?? '?'} mm, not ${thick} mm. Another thickness goes in picks: ["PCB Thickness", "0.8mm"]`);
+made.push([step, `${THICKNESS}===${thick}`]);
 if (c.finish) await pick('Surface Finish', [c.finish]);
 if (c.inner) await pick('Inner Copper Weight', [c.inner]);
 if (c.stackup) { await pick('Specify Stackup', ['Yes']); step = `Layer Stackup = ${c.stackup}`;
@@ -97,7 +113,7 @@ await away(); const lost = []; for (const [what, js] of made) if (!await ev(js))
 if (lost.length) await die(`no longer taken at the end of the form: ${lost.join('; ')}`);
 console.log(`form: all ${made.length} choices hold`);
 // The page's own NEXT: the one button with that whole name, outside any dialog. "NEXT WORKING DAY" and a dialog's Confirm are other buttons.
-const next = async (must = true) => { step = 'NEXT'; const js = `buttons('NEXT',null)`, n = await ev(`${js}.length`); if (n > 1) await die(`${n} NEXT buttons on one page`); return (must || n > 0) && press(js, must); };
+const NEXT = `buttons('NEXT',null)`, next = async (must = true) => { step = 'NEXT'; const n = await ev(`${NEXT}.length`); if (n > 1) await die(`${n} NEXT buttons on one page`); return (must || n > 0) && press(NEXT, must); };
 console.log('next', await next()); await sleep(15000); await dump('afterNext1');
 console.log('msg', await b.ev(`[...document.querySelectorAll('.el-message,.el-notification,.el-message-box,.el-dialog')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,500)).join(' ## ')`));
 // a big board's preview page can still be loading when the second NEXT lands, so press it again until the BOM/CPL page is there (up to about 2 min)
@@ -135,11 +151,21 @@ for (const des of c.tick || []) {
   const now = await b.ev(table(`(r=>!r?'no row':(${on}?'ticked':'unticked')+(qty.length===1?' qty '+T(r.children[qty[0]]):', but the table has no Qty column'))(${row})`));
   console.log('tick', des, now, note || ''); if (!/^ticked qty [1-9]/.test(now)) await die(`could not tick ${des}: ${now}`);
 }
+// What the shop matched is held against the BOM before anything else is pressed (parts.mjs): a part swapped, missing, there twice or without a match stops the run. So does an unticked row, unless c.dnp names it:
+// the shop would drop that part. c.dnp says which parts may be left out, so one of them that is ticked stays in. The rows can come in after their headings, so the table gets a while to fill.
+const unnamed = l => l.filter(n => !n || namesIn(n).some(d => !may.has(d)));
+const off = l => l.filter(r => r.ticks.includes(false) || !r.ticks.length && namesIn(r.names).length).map(r => namesIn(r.names).join(','));   // a row with neither a name nor a box is a heading
+let rows, wrong, drops; for (let i = 0, was; i < 40; i++, was = rows) { rows = await ev(ROWS); const on = new Set(rows.filter(r => r.ticks[0]).flatMap(r => namesIn(r.names)));
+  drops = off(rows); wrong = compare(rows, offered, [...may, ...drops].filter(d => !d.split(',').some(x => on.has(x)))).wrong; if (!wrong.length && JSON.stringify(rows) === JSON.stringify(was)) break; await sleep(1000); }
+if (wrong.length) await die(`not the parts the BOM asks for: ${wrong.join('; ')}`);
+if (unnamed(drops).length) await die(`parts JLC would drop, not named in dnp: ${unnamed(drops).map(n => n || '(a row without a designator)').join(' ; ')}`);
+console.log('parts as in the BOM; without a number there, so nobody compared them:', rows.filter(r => r.ticks[0]).flatMap(r => { const l = namesIn(r.names).filter(d => offered.get(d) === ''); return l.length ? [`${l.join(',')} (${r.match.join(' ')})`] : []; }).join('; ') || 'none');
+const stays = rows.filter(r => r.ticks[0]).flatMap(r => namesIn(r.names)).filter(d => may.has(d)); if (stays.length) console.log('named in dnp, but JLC has them and places them:', stays.join(' '));
 // The parts page is left once it is gone or the shop asks something; either can take a while.
 const PARTS = `leaf('Review Matched Parts').length===1`, leave = async name => { console.log(name, await next()); await until(`!${PARTS}||dialogs().length`, 80); await sleep(6000); };
 await leave('next3');
 // For some chips the shop asks about the design first, with one box to tick and a Confirm: "you are using the RP2350 chip ...", "I have read the design guide." c.agree names each question whose sentence
-// is true of this board. Only a run that saves nothing answers it: a config outlives the board it was written for, and what is in the cart gets ordered. A question it doesn't name stays open, and the next NEXT stops on it.
+// is true of this board. Only a run that saves nothing answers it: a config outlives the board it was written for, and what is in the cart gets ordered. A question it doesn't name stays open, and the run stops on it below.
 const agrees = async () => { for (const [about, words] of c.agree || []) {
   const own = `dialogs().filter((d,i,a)=>a.length===1&&T(d).includes(${q(about)})&&leaf(${q(words)},d).length===1&&buttons('Confirm',${q(words)}).length===1)`; if (!await ev(`${own}.length`)) continue;
   step = `the shop asks about ${about}, "${words}"`; if (!nosave) await die(`${step}: only a --nosave run answers that`);
@@ -155,11 +181,11 @@ await agrees();
 if (await b.ev(`[...document.querySelectorAll('.el-dialog,.el-message-box')].some(d=>d.offsetParent&&/unselected parts/.test(d.innerText))`)) {
   const short = JSON.parse(await b.ev(table(`JSON.stringify(rows.filter(r=>/shortfall|Unselected|No part/i.test(r.innerText)||[...r.querySelectorAll('.el-checkbox__input')].some(i=>!/is-checked/.test(i.className))).map(r=>names(r).join(',')))`)));
   console.log('unselected rows', short.join(' ; '));
-  const may = new Set((c.dnp || []).flatMap(x => x.split(',').map(d => d.trim()))), extra = short.filter(x => !x || x.split(',').some(d => !may.has(d))); if (extra.length || !short.length) await die('parts JLC would drop, not named in dnp: ' + (extra.join(' ; ') || '(none listed)'));
+  const extra = unnamed(short); if (extra.length || !short.length) await die('parts JLC would drop, not named in dnp: ' + (extra.join(' ; ') || '(none listed)'));
   console.log('do not place', await realClick(b, `[...document.querySelectorAll('.el-dialog button,.el-message-box button')].filter(x=>x.offsetParent&&x.innerText.trim()==='Do not place').pop()`)); await sleep(6000); await agrees(); }
 await sleep(14000);
 // Over the drawing the shop may lay a note whose only button is the X. One is known: it has yet to draw a part (28 Dec 2026). That one asks nothing and costs a day, so it is printed, kept as a
-// picture and closed, because it lies on NEXT. Any other text stops the run: it can say that a part was swapped, or costs more. One with a box, a tick, a link or another button is a question, and the next NEXT stops on it.
+// picture and closed, because it lies on NEXT. Any other text stops the run: it can say that a part was swapped, or costs more. One with a box, a tick, a link or another button is a question, and the run stops on it below.
 const DRAWN = /^Footprints and models of C\d+(?:[ ,;]+C\d+)* will be completed after the order paid\. Note: The preview shown by the placeholder, for reference only\. Note: The PCBA build time adds one more day to design the footprints and models\.$/;
 for (let n = 1; n <= 5; n++) {
   const X = `.el-dialog__headerbtn,.el-message-box__headerbtn`, own = `dialogs().filter((d,i,a)=>a.length===1&&T(d)&&all(${q(X)},d).length===1&&!all('button,.el-button,[role=button],input,textarea,select,a,.el-checkbox,.el-radio',d).some(e=>!e.matches(${q(X)})))`;
@@ -168,31 +194,42 @@ for (let n = 1; n <= 5; n++) {
   if (!DRAWN.test(words)) await die(`the shop says something new over the drawing: "${words.slice(0, 600)}"`);
   await press(`${own}.flatMap(d=>all(${q(X)},d))`); if (!await until(`!${own}.some(d=>T(d)===${q(said)})`)) await die(`${step}: closed, but it is still open`);
   console.log('note', words); await sleep(1000); }
+// A question nobody answered is still open now, and the run stops here with its words. Behind it may still lie the parts page, whose table reads like the drawing's list, and on the drawing it keeps the other side out of reach.
+const says = () => ev(`dialogs().map(T).join(' ## ')`); if (await says() && !await until(middle(NEXT))) await die(`NEXT: something covers it: ${(await says()).slice(0, 600)}`);
+if (await ev(PARTS)) await die(`NEXT: pressed, but the shop still shows its page of matched parts${await says() ? `, and says: "${(await says()).slice(0, 600)}"` : ''}`);
 await b.ev('window.scrollTo(0,0)'); await sleep(500); await dump('place');
-// parts on the back only show under the Bottom button; shoot that view too, then go back to Top. Looking changes nothing in the order.
-if (c.side === 'Both') { const view = v => realClick(b, `[...document.querySelectorAll('button,div,span,label')].filter(x=>x.offsetParent&&x.children.length===0&&x.innerText&&x.innerText.trim()==='${v}').pop()`);
-  if (await view('Bottom')) { await sleep(10000); await b.shot(`${outDir}/place-bottom.png`); await b.ev('window.scrollTo(0,400)'); await sleep(1500); await b.shot(`${outDir}/place-bottom2.png`); await b.ev('window.scrollTo(0,0)'); await sleep(500); await view('Top'); await sleep(3000); console.log('back view: run/place-bottom.png'); }
-  else console.log('back view: no Bottom button, parts on the back were not looked at'); }
+// What the drawing lists is held against the parts page before it (parts.mjs), one side at a time; the back is also kept as two pictures. Looking changes nothing in the order.
+const view = async side => { const none = {side: '', list: []};
+  if (side) { step = `the ${side} view of the drawing`; if (!await ev(`leaf(${q(side)}).length===1`) || !await press(`leaf(${q(side)})`, false)) return none; }
+  await until(`(p=>p.list.length&&${side ? `p.side===${q(side)}` : 'p.side'})(${PLACED})`); const v = JSON.parse(await still(`JSON.stringify(${PLACED})`) || JSON.stringify(none));
+  if (side === 'Bottom') { await sleep(10000); await b.shot(`${outDir}/place-bottom.png`); await b.ev('window.scrollTo(0,400)'); await sleep(1500); await b.shot(`${outDir}/place-bottom2.png`); await b.ev('window.scrollTo(0,0)'); await sleep(500); console.log('back view: run/place-bottom.png'); }
+  return v; };
+const list = await allPlaced(view, /^Both/.test(c.side), rows, may), astray = misplaced(list, rows, may);
+if (astray.length) await die(`the drawing does not list the parts as they were matched: ${astray.join('; ')}`);
+console.log(`the drawing lists all ${list.flatMap(r => namesIn(r.names)).length} parts as they were matched`);
 console.log('msg', await b.ev(`[...document.querySelectorAll('.el-message,.el-notification,.el-message-box,.el-dialog')].filter(e=>e.offsetParent).map(e=>e.innerText.replace(/\\n+/g,' | ').slice(0,500)).join(' ## ')`));
-console.log('next4', await next()); await sleep(25000); await dump('quote');
+console.log('next4', await next()); await sleep(25000);
+// The quote is there once the button that saves it is, with a total that stays the same. Without both nothing was quoted, whatever else the page shows.
+let total; for (let i = 0; i < 4 && !total; i++) total = await still(`all('button.save-to-cart').length===1&&${TOTAL}`); await dump('quote');
+if (!total) await die(`no quote: ${await ev(`all('button.save-to-cart').length`) ? 'the page shows no total' : 'the page did not get to it'}${await says() ? `, and the shop says: "${(await says()).slice(0, 600)}"` : ''}`);
 if (await pageCountry(b) !== shipTo.code) await die(`the quote is for ${await pageCountry(b) || '?'}, not the ship-to ${shipTo.code}`);
 console.log('quote ship-to', shipTo.code, shipTo.name);
-console.log('url', await b.ev('location.href'));
+console.log('total', total); console.log('url', await b.ev('location.href'));
+if (nosave && await says()) console.log('the shop also says:', (await says()).slice(0, 600));   // a run that saves stops on it, below
 if (nosave) { if (rec) console.log(await rec.stop()); await b.close(); process.exit(0); }
 const descIn = `[...document.querySelectorAll('.el-cascader input.el-input__inner')].find(x=>x.offsetParent)`;
-const desc = c.desc || ['Audio and Video Appliance', 'Audio Amplifiers'];
 if (!await realClick(b, descIn)) await die('no product description box'); await pause(2000);
-for (const l of desc) { const node = `[...document.querySelectorAll('.el-cascader-node')].find(x=>x.getBoundingClientRect().width>0&&x.innerText.trim().startsWith(${JSON.stringify(l)}))`;
+for (const l of c.desc) { const node = `[...document.querySelectorAll('.el-cascader-node')].find(x=>x.getBoundingClientRect().width>0&&x.innerText.trim().startsWith(${JSON.stringify(l)}))`;
   if (!await realClick(b, node)) { console.log('nodes', await b.ev(`[...document.querySelectorAll('.el-cascader-node')].map(x=>x.innerText.trim()).join(' | ')`)); await die('no description option ' + l); } await pause(1500); }
 console.log('description', await b.ev(`${descIn}.value`));
 const squash = t => t.replace(/\s+/g, ' ');   // JLC writes some entries with a double space ("DIY  - HS Code")
-if (!squash(await b.ev(`${descIn}.value`)).includes(squash(desc[desc.length - 1]))) await die('product description did not stick');
+if (!squash(await b.ev(`${descIn}.value`)).includes(squash(c.desc[c.desc.length - 1]))) await die('product description did not stick');
 // An open description list covers SAVE TO CART, and a click there picks a list entry instead of saving. Only click once the button itself is on top.
 const saveBtn = `document.querySelector('button.save-to-cart')`;
 const onTop = () => b.ev(`(()=>{const e=${saveBtn}; if(!e) return false; e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); const t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2); return !!t&&e.contains(t)})()`);
 // From here the run can put something in the cart. `posts` counts what the page sent there, so that a stop can say whether to look in the cart first.
 let posts = 0; b.on(({method, params: p}) => { if (method === 'Network.requestWillBeSent' && p.request.method === 'POST' && /\/addCart(\?|$)/.test(p.request.url)) posts++; }); await b.cdp('Network.enable', {});
-const quoteUrl = await b.ev('location.href'), here = async () => await b.ev('location.href') === quoteUrl, says = () => ev(`dialogs().map(T).join(' ## ')`);
+const quoteUrl = await b.ev('location.href'), here = async () => await b.ev('location.href') === quoteUrl;
 const unsaved = async why => die(`SAVE TO CART: ${why}. ${posts ? 'The order was sent to the cart: look there before you run this again.' : 'Nothing was sent to the cart.'}`);
 const news = async () => unsaved(`the shop says something new: "${(await says()).slice(0, 600)}"`);
 const save = async () => { await sleep(1000); if (await says()) await news(); if (!await onTop()) { await b.ev(`document.body.click()`); await sleep(1500); } if (!await onTop()) await unsaved('something still covers it'); console.log('save', await realClick(b, saveBtn)); };

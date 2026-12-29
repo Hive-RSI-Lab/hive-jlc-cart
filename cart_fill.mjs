@@ -13,7 +13,7 @@
 // What the page said (names, prices of other items) goes only to files in `dir`, the owner's own folder.
 import fs from 'node:fs'; import path from 'node:path'; import readline from 'node:readline'; import {fileURLToPath} from 'node:url';
 import {openGuarded, Ended} from './cart_guard.mjs'; import {resolveShipTo, pageCountry} from './shipto.mjs'; import {signedInUrl} from './signed.mjs'; import {SHOP_RULES} from './cart_list.mjs'; import {CONF} from './paths.mjs';
-import {PCB, LIB, choice, taken as shows, middle, layupDialog, besides, smallDifference} from './form.mjs'; import {ROWS, bomParts, leftOut, uncompared} from './parts.mjs';
+import {PCB, LIB, choice, taken as shows, middle, layupDialog, besides, THICKNESS, smallDifference, MONEY, TOTAL} from './form.mjs'; import {ROWS, PLACED, bomParts, leftOut, uncompared, allPlaced, misplaced} from './parts.mjs';
 export {bomParts, leftOut, uncompared};
 
 const H = 'cart.jlcpcb.com', QUOTE = `https://${H}/quote`, CART = `https://${H}/shopcart/cart`;
@@ -37,13 +37,16 @@ const PAGES = {
   quote: `all('button.save-to-cart').length===1`,
 };
 const NAMES = {Top: ['Top Side', 'Top'], Bottom: ['Bottom Side', 'Bottom'], Both: ['Both Sides']};
-const MONEY = /^(?:US|CA|AU|C|A)?[$€£]\s?((?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d\d)$/, CURRENCY = /^(USD|EUR|GBP|CAD|AUD)$/;
+const CURRENCY = /^(USD|EUR|GBP|CAD|AUD)$/;
 
+const OPTIONS = ['qty', 'pcbaQty', 'type', 'side', 'desc', 'shipTo', 'finish', 'inner', 'stackup', 'via', 'minVia', 'remark', 'dnp'];
 export function checkJob(j) {
   const o = j?.options, f = j?.facts;
   if (!o || !f || !/^[a-z0-9_]{8,40}$/.test(j.name) || !path.isAbsolute(j.dir || '')) throw new Stop('options', 'job');
   // What the factory's form would otherwise decide by itself, and the owner would pay for or declare to customs.
   for (const k of ['qty', 'pcbaQty', 'type', 'side', 'desc', 'shipTo']) if (o[k] === undefined) throw new Stop('options', k);
+  // An option this doesn't know would be dropped without a word, and the board made another way than the card says.
+  const strange = Object.keys(o).find(k => !OPTIONS.includes(k)); if (strange !== undefined) throw new Stop('options', /^\w{1,20}$/.test(strange) ? strange : 'name');
   if (!NAMES[o.side]) throw new Stop('options', 'side');
   if (j.program !== undefined && (!/^[a-z]{1,20}\.zip$/.test(j.program) || o.type !== 'Standard')) throw new Stop('options', 'program');   // the form offers it on Standard only
   if (!Number.isInteger(f.layers) || !(f.size === null || (Array.isArray(f.size) && f.size.length === 2 && f.size.every(v => v > 0)))) throw new Stop('options', 'facts');
@@ -84,14 +87,16 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
   const note = t => { log.push(`${new Date().toISOString()} ${t}`); };
   const keep = async n => { fs.writeFileSync(`${job.dir}/${n}.txt`, await b.ev('document.body.innerText') || '', {mode: 0o600}); await b.shot(`${job.dir}/${n}.png`); };
   const ev = js => b.ev(`(()=>{${LIB} return (${js})})()`);
-  const until = async (js, code, ms = slow) => { for (const end = Date.now() + ms; ;) { const v = await ev(js); if (v) return v; if (Date.now() > end) throw new Stop(code, step); await b.wait(150); } };
+  // Asked after each look at the page: is the time over? Never before the sixth look: on a busy computer a single one can take longer than the whole limit.
+  const limit = ms => { const end = Date.now() + ms; let looks = 0; return () => ++looks > 5 && Date.now() > end; };
+  const until = async (js, code, ms = slow) => { for (const over = limit(ms); ;) { const v = await ev(js); if (v) return v; if (over()) throw new Stop(code, step); await b.wait(150); } };
   // What `js` gives, once it has been the same for a moment and `good` of it isn't null: tables and prices come in after their headings.
   const still = async (js, good, code) => {
     let was, since = 0;
-    for (const end = Date.now() + slow / 6; ;) {
+    for (const over = limit(slow / 6); ;) {
       const v = await ev(js), now = J(v), g = good(v); if (now !== was) { was = now; since = Date.now(); }
       if (g !== null && Date.now() - since >= slow / 30) return g;
-      if (Date.now() > end) throw new Stop(code, step);
+      if (over()) throw new Stop(code, step);
       await b.wait(100);
     }
   };
@@ -101,10 +106,10 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
   // must, and then looks again: an open list hangs on its box and jumps to the box's other side after a scroll, so that another choice lies under the mouse.
   const press = async (js, code = 'step', ms = slow / 3) => {
     const spot = middle(js);
-    for (const end = Date.now() + ms; ;) {
+    for (const end = Date.now() + ms, over = limit(ms); ;) {
       const p = await until(spot, code, Math.max(0, end - Date.now())); await mouse('mouseMoved', ...p); await b.wait(120);
       const q = await ev(spot); if (q && Math.abs(q[0] - p[0]) < 1 && Math.abs(q[1] - p[1]) < 1) { await mouse('mousePressed', ...q); await mouse('mouseReleased', ...q); break; }
-      if (Date.now() > end) throw new Stop(code, step);
+      if (over()) throw new Stop(code, step);
     }
     await b.wait(settle);
   };
@@ -166,7 +171,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     await clear(); await press(`all('.quote-shipping-select-wrap')`, 'country');
     const dlg = `dialogs().filter(d=>all('.el-collapse-item__header',d).length)`;
     await press(`${dlg}.flatMap(d=>all('.el-collapse-item__header',d)).slice(0,1)`, 'country'); await press(`${dlg}.flatMap(d=>leaf(${J(want.name)},d)).filter(e=>!e.closest('.el-collapse-item__header'))`, 'country');
-    for (const end = Date.now() + slow / 6; await pageCountry(b) !== want.code;) { if (Date.now() > end) throw new Stop('country', step); await b.wait(200); }
+    for (const over = limit(slow / 6); await pageCountry(b) !== want.code;) { if (over()) throw new Stop('country', step); await b.wait(200); }
     if (await ev(`${dlg}.length`)) await press(`${dlg}.flatMap(d=>all('.el-dialog__headerbtn',d))`, 'country');
     await until('!dialogs().length', 'country', slow / 6);
   };
@@ -189,7 +194,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
       if (!signedInUrl(await b.ev('location.href'), H, '/quote')) throw new Stop('signed-out', step);
       for (const end = Date.now() + slow / 3; !quiet() && Date.now() < end;) await b.wait(200); await b.wait(settle);
       step = 'upload'; await upload(`${job.name}.zip`, 0, 1); let took;
-      for (const end = Date.now() + slow / 4; !(took = await ev(`/Uploading your files|Detected \\d+ layer board/.test(document.body.innerText)`)) && Date.now() < end;) await b.wait(150);
+      for (const over = limit(slow / 4); !(took = await ev(`/Uploading your files|Detected \\d+ layer board/.test(document.body.innerText)`)) && !over();) await b.wait(150);
       if (took) break; note('the page did not take the file'); if (!--left) throw new Stop('upload', step);
     }
     const found = await until(`/Uploading your files/.test(document.body.innerText)?null:/Detected (\\d+) layer board of ([\\d.]+)\\s?x\\s?([\\d.]+)\\s?mm/.exec(document.body.innerText)?.slice(1).map(Number)`, 'upload', slow * 3);
@@ -201,6 +206,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
 
     step = 'form: PCB Qty'; await clear(); await press(`all('.qtySelect')`, 'option'); await press(`all('.qty-select-list li').filter(e=>T(e)===${J(String(o.qty))})`, 'option');
     await holds(`all('.qtySelect').some(e=>[T(e),e.value,...all('input',e).map(i=>i.value)].includes(${J(String(o.qty))}))`);
+    step = 'form: PCB Thickness'; await holds(`${THICKNESS}===1.6`);   // the card offers no other, so a form that opens at another one is not the board the owner agreed to
     if (o.finish) await pick('Surface Finish', [o.finish]);
     if (o.inner) await pick('Inner Copper Weight', [o.inner]);
     if (o.stackup) {
@@ -231,7 +237,7 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     }
     if (job.program) {   // the factory loads it: Function test, Yes, and the zip. The form charges nothing for it here; the factory quotes it after it has looked at the files
       step = 'form: Function test'; note(step); await clear(); const R = `all('#smtQuoteRef [data-service-code="S25"]')`, box = `${R}.flatMap(r=>all('.el-select input',r))`;
-      for (const end = Date.now() + slow / 8; !await ev(`${R}.length`) && Date.now() < end;) await b.wait(150);   // the options come in late and open by themselves; a press then would close them
+      for (const over = limit(slow / 8); !await ev(`${R}.length`) && !over();) await b.wait(150);   // the options come in late and open by themselves; a press then would close them
       if (!await ev(`${R}.length`)) await press(`all('#smtQuoteRef .collapse-options__title')`, 'option');
       await press(box, 'option'); await press(`all('[data-testid="smt-exclusive-option-S25-O2"]').filter(e=>T(e)==='Yes')`, 'option'); await holds(`${box}.length===1&&${box}[0].value==='Yes'`);
       step = 'form: program'; note(step); await upload(job.program, 0, 1, '#smtQuoteRef [data-service-code="S25"] input[type=file]');
@@ -255,36 +261,41 @@ export async function fill(job, {profile, rules, ask, slow = 60e3, settle = 1200
     await arrive('files'); step = 'files: upload'; await upload('bom.csv', 0, 2); await upload('cpl.csv', 1, 2); await button('files', 'Process BOM & CPL');
 
     await arrive('parts'); await keep('parts'); step = 'parts: rows';   // a row of one cell without a box to tick is a heading ("Unmatched components")
-    const bom = bomParts(fs.readFileSync(`${job.dir}/bom.csv`, 'utf8')), {left, unchecked} = await still(ROWS, v => { const left = leftOut(v || [], bom, o.dnp || []), unchecked = left && uncompared(v, bom); return unchecked && {left, unchecked}; }, 'parts');
+    const bom = bomParts(fs.readFileSync(`${job.dir}/bom.csv`, 'utf8')), {left, unchecked, rows} = await still(ROWS, v => { const left = leftOut(v || [], bom, o.dnp || []), unchecked = left && uncompared(v, bom); return unchecked && {left, unchecked, rows: v}; }, 'parts');
     note(`not compared with the BOM: ${unchecked.map(u => `${u.names} ${u.match}`).join('; ') || 'none'}`);
     await button('parts', 'NEXT'); step = 'to placements';
     if (await until(`(${PAGES.placements}&&!dialogs().length)?'there':dialogs().length?'asks':''`, 'step', slow * 2) === 'asks') {
       if (!left.length || !await ev(`dialogs().length===1&&T(dialogs()[0]).includes('unselected parts')`)) throw new Stop(left.length ? 'dialog' : 'parts', step);
       await button('parts', 'Do not place', 'unselected parts');
     }
-    await arrive('placements'); await keep('placements'); step = 'placements: rows'; await still(ROWS, v => !v || v.some(r => r.ticks.includes(false)) ? null : v, 'parts'); await button('placements', 'NEXT');
+    // What the drawing lists is held against the parts page before it, one side at a time (parts.mjs). A list that doesn't fill is taken as it is: its parts are then missing.
+    await arrive('placements'); await keep('placements'); step = 'placements: rows'; const view = async side => {
+      if (side) await press(`leaf(${J(side)})`, 'parts');
+      try { return await still(PLACED, v => v.list.length && (side ? v.side === side : v.side) ? v : null, 'parts'); } catch (e) { if (!(e instanceof Stop)) throw e; return ev(PLACED); } };
+    const astray = misplaced(await allPlaced(view, o.side === 'Both', rows), rows); if (astray.length) { note(`the drawing: ${astray.join('; ')}`); throw new Stop('parts', step); }
+    await button('placements', 'NEXT');
 
     await arrive('quote'); step = 'quote: ship to'; if (await pageCountry(b) !== to.code) throw new Stop('country', step);
     step = 'quote: product description'; await clear(); const desc = `all('.el-cascader input.el-input__inner')`, words = t => t.replace(/\s+/g, ' ').trim();
     await press(desc, 'option'); for (const d of o.desc) await press(`all('.el-cascader-node').filter(e=>T(e)===${J(words(d))})`, 'option');
     const says = words(await ev(`${desc}[0]?.value`) || ''), last = words(o.desc.at(-1)); if (says !== last && says !== o.desc.map(words).join(' / ')) throw new Stop('option', step);   // a name can hold a "/" itself
-    step = 'quote: price'; const quoted = await still(`(/(?:^|\\n)\\s*Total Price:?\\s*(\\S+)/.exec(document.body.innerText)||[])[1]`, v => MONEY.exec(v || '')?.[1] || null, 'total');   // the cart must come to the same
+    step = 'quote: price'; const quoted = await still(TOTAL, v => MONEY.exec(v || '')?.[1] || null, 'total');   // the cart must come to the same
     if (job.program) { step = 'quote: program'; await until(`leaf('Function test:').length===1&&/Quote after review/.test(document.body.innerText)`, 'option', slow / 6); out.later = ['Function test']; }   // it came along, and its price is not in the total
     await keep('quote'); step = 'the card'; if (await ask() !== true) throw new Stop('moved', step);
     b.release();   // until here the page couldn't put anything in the cart by itself
 
     const url = await b.ev('location.href'), save = async () => { saving = true; await button('quote', 'SAVE TO CART'); };
     await save();
-    for (const end = Date.now() + slow; ;) {   // the save is done when the page moves on. Parts that must be baked first are asked about once; the fee isn't in the cart's total
+    for (const over = limit(slow); ;) {   // the save is done when the page moves on. Parts that must be baked first are asked about once; the fee isn't in the cart's total
       step = 'saving'; if (await b.ev('location.href') !== url) break;
       if (await ev('dialogs().length')) {
         if (out.baking || !await ev(`dialogs().length===1&&T(dialogs()[0]).includes('Baking Required')`)) throw new Stop('dialog', step);
         out.baking = true; await keep('baking'); const sent = posts; await button('quote', 'Confirm', 'Baking Required'); await until('!dialogs().length', 'dialog', slow / 6);
         // Its Confirm may save by itself, and the page moves on only then: a second press would put the order in twice. So only when Confirm sent nothing.
-        for (const till = Date.now() + slow / 6; await b.ev('location.href') === url && Date.now() < till;) await b.wait(200);
+        for (const waited = limit(slow / 6); await b.ev('location.href') === url && !waited();) await b.wait(200);
         if (posts === sent && await b.ev('location.href') === url && await ev(PAGES.quote)) await save();
       }
-      if (Date.now() > end) throw new Stop('cart', step);
+      if (over()) throw new Stop('cart', step);
       await b.wait(200);
     }
     const after = await cart('after'), mine = itemsNamed(after, job.name);
