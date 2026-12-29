@@ -1,13 +1,14 @@
 // cart_fill.mjs on a stand-in shop, in real Chrome through the guard: one good run ends with the cart's total, everything else stops before the cart, and nothing that pays is ever asked for.
 import assert from 'node:assert'; import {test, after} from 'node:test'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process'; import {fileURLToPath} from 'node:url';
-import {fill, totalOf, sameOrder, bomParts, leftOut, uncompared, checkJob, CODES} from '../cart_fill.mjs'; import {startShop, RULES, CALL} from './stub_shop.mjs';
+import {fill, totalOf, sameOrder, bomParts, leftOut, uncompared, checkJob, CODES} from '../cart_fill.mjs'; import {startShop, RULES, CALL} from './stub_shop.mjs'; import {misplaced, allPlaced} from '../parts.mjs';
 // in memory where there is some: a new Chrome profile per run is slow on a busy disk
 const T = fs.mkdtempSync(path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : process.env.TMPDIR || os.tmpdir(), 'cart-fill-')); let n = 0; after(() => fs.rmSync(T, {recursive: true, force: true, maxRetries: 5}));
 const OPT = {qty: 5, pcbaQty: 2, type: 'Economic', side: 'Top', desc: ['Research', 'DIY - HS Code 902300'], shipTo: 'Canada'}, FACTS = {layers: 2, size: [50, 30]};
 const BOM = 'Comment,Designator,Footprint,LCSC Part #\n100nF,"C1,C2",C_0402,C1525\n10k,R1,R_0402,C25744\n';
-async function run({bom = BOM, options = {}, facts = {}, ask = async () => true, rules = RULES, ...shop} = {}) {
-  const s = await startShop(shop), dir = `${T}/${n++}`, name = 'ord_0123456789_ab12', job = {dir, name, options: {...OPT, finish: 'ENIG', ...options}, facts: {...FACTS, ...facts}, chrome: process.env.SHOP_CHROME}; let asked = 0, before;
+async function run({bom = BOM, options = {}, facts = {}, program, ask = async () => true, rules = RULES, ...shop} = {}) {
+  const s = await startShop(shop), dir = `${T}/${n++}`, name = 'ord_0123456789_ab12', job = {dir, name, options: {...OPT, finish: 'ENIG', ...options}, facts: {...FACTS, ...facts}, chrome: process.env.SHOP_CHROME, ...(program ? {program} : {})}; let asked = 0, before;
   fs.mkdirSync(dir); fs.writeFileSync(`${dir}/${name}.zip`, 'PK-board'); fs.writeFileSync(`${dir}/bom.csv`, bom); fs.writeFileSync(`${dir}/cpl.csv`, 'Designator\nC1\n');
+  if (program) fs.writeFileSync(`${dir}/${program}`, 'PK-program');
   const r = await fill(job, {profile: `${T}/p${n}`, rules, slow: 2500, settle: 20, at: s.at, chromeArgs: s.chromeArgs, ask: async () => { asked++; before = s.added.length; return ask(); }}); s.close();
   const log = fs.existsSync(`${dir}/log.txt`) ? fs.readFileSync(`${dir}/log.txt`, 'utf8') : '';
   assert.deepEqual(s.hits.filter(h => /pay|checkout|passport/i.test(h)), [], 'a pay, checkout or sign-in request reached the shop');
@@ -25,6 +26,15 @@ test('a full order: every choice made, the cart read back', {timeout: 60e3}, asy
   assert.ok(!JSON.stringify(r).includes('other') && fs.readFileSync(`${dir}/cart-before.txt`, 'utf8').includes('other_board'));   // what was in the cart is for the owner's folder only
   for (const f of fs.readdirSync(dir).filter(f => /^(log|cart|form|quote)/.test(f))) assert.equal(fs.statSync(`${dir}/${f}`).mode & 0o77, 0, f);
 });
+const PROG = {program: 'program.zip', options: {type: 'Standard'}};
+test('a program for the chip goes along: Function test is on, the zip is with the factory, also when the options start closed', {timeout: 60e3}, async () => {
+  for (const {r, s, log} of await Promise.all([run(PROG), run({...PROG, flaw: 'program shut'})])) {
+    assert.equal(r.state, 'filled', JSON.stringify(r) + log); assert.equal(s.added[0].spec.test, 'Yes'); assert.equal(s.added[0].spec.program, 'program.zip');
+    assert.deepEqual(r.later, ['Function test'], 'the result says what its total leaves out');
+    assert.equal(s.sent.length, 4); assert.match(String(s.sent[1]), /name="file"; filename="program\.zip"[^]*PK-program[^]*smtPersonalExtra/);
+  }
+  const {s} = await run({options: {type: 'Standard'}}); assert.equal(s.added[0].spec.test, undefined); assert.equal(s.sent.length, 3);   // none in the job: the box is left alone
+});
 test('the remark goes to the board, also when the assembly has a box of its own', {timeout: 60e3}, async () => {
   const {r, s, log} = await run({flaw: 'other remark', options: {remark: 'Please keep U1 as drawn.'}}); assert.equal(r.state, 'filled', log); assert.equal(s.added[0].spec.remark, 'Please keep U1 as drawn.'); assert.equal(s.added[0].spec.pcbaRemark, undefined);
 });
@@ -35,8 +45,8 @@ test('baking asked about, whether or not its Confirm saves, and a part the owner
 });
 test('good orders on a slow or restless page', {timeout: 120e3}, async () => {
   const other = {name: 'other_board', a: '$9.99', b: '$8.88'}, C = BOM.replaceAll('C_0402', 'C0402').replaceAll('R_0402', 'C0603');
-  const jobs = [{flaw: 'baking slow'}, {flaw: 'late rows'}, {flaw: 'slow items', cart: [other]}, {flaw: 'clock'}, {flaw: 'clock', cart: [other]}, {flaw: 'asks late', cart: [other]}, {flaw: 'lost upload'}, {flaw: 'no page once', cart: [other]}, {cart: [other], old: [{name: 'ord_0123456789_zz99_Y3', a: '$1.00', b: '$2.00'}]}, {found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, {bom: C.replace('LCSC Part #', 'Supplier Part').replace('C25744', 'c25744')}], all = [];
-  await Promise.all([1, 2, 3, 4].map(async () => { for (let j; (j = jobs.shift());) all.push(await run(j)); })); assert.equal(all.length, 11);   // four at a time: eleven Chromes took over 2 GB
+  const jobs = [{flaw: 'baking slow'}, {flaw: 'late rows'}, {flaw: 'slow look'}, {flaw: 'slow items', cart: [other]}, {flaw: 'clock'}, {flaw: 'clock', cart: [other]}, {flaw: 'asks late', cart: [other]}, {flaw: 'lost upload'}, {flaw: 'no page once', cart: [other]}, {cart: [other], old: [{name: 'ord_0123456789_zz99_Y3', a: '$1.00', b: '$2.00'}]}, {found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, {flaw: 'asks after', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, {flaw: 'layup row', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, {flaw: 'layup row', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, {bom: C.replace('LCSC Part #', 'Supplier Part').replace('C25744', 'c25744')}, {options: {side: 'Both'}}, {options: {side: 'Bottom'}}], all = [];
+  await Promise.all([1, 2, 3, 4].map(async () => { for (let j; (j = jobs.shift());) all.push(await run(j)); })); assert.equal(all.length, 17);   // four at a time: eleven Chromes took over 2 GB
   for (const {r, s, log} of all) { assert.equal(r.state, 'filled', JSON.stringify(r) + log); assert.equal(s.added.length, 1, log); }
 });
 test('a part the BOM gives no factory number for is named, with the number the factory matched', {timeout: 60e3}, async () => {
@@ -77,6 +87,14 @@ const STOPS = {
   'its layup dialog for another number of layers': [{flaw: 'other layers', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'dialog', 'form: Layer Stackup'],
   'a layup its form does not show as taken': [{flaw: 'layup lost', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'option', 'form: Layer Stackup'],
   'a layup that is not offered': [{found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-9999'}}, 'option', 'form: Layer Stackup'],
+  'a layup that is not in the row on its form': [{flaw: 'layup row missing', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'option', 'form: Layer Stackup'],
+  'another thickness, its layups in a row on the form': [{flaw: 'layup row thin', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
+  'a form that opens at another thickness than the card\'s': [{flaw: 'opens at 0.8'}, 'option', 'form: PCB Thickness'],
+  'a layup that comes with a fee': [{flaw: 'layup fee', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
+  'a layup that comes with a fee, from a row of the form': [{flaw: 'layup row fee', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
+  'a last NEXT that does nothing': [{flaw: 'dead next'}, 'step', 'to quote'],
+  'a layup dialog that stays open': [{flaw: 'layup stays', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-7628'}}, 'dialog', 'form: Layer Stackup'],
+  'a layup dialog that stays open after the Yes': [{flaw: 'layup stays', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
   'a file its page never takes': [{flaw: 'deaf upload'}, 'upload', 'upload'],
   'a cart that never asks for its list': [{flaw: 'never asks'}, 'cart', 'cart before'],
   'another thickness': [{flaw: 'thin', found: '4 layer board of 50x30', facts: {layers: 4}, options: {stackup: 'JLC04161H-1080B'}}, 'dialog', 'form: Layer Stackup'],
@@ -86,8 +104,14 @@ const STOPS = {
   'another part in its place, the BOM\'s numbers under another heading': [{flaw: 'swapped', bom: BOM.replace('LCSC Part #', 'Supplier Part')}, 'parts', 'parts: rows'],
   'no match, with the BOM\'s own number beside it': [{flaw: 'echoed'}, 'parts', 'parts: rows'],
   'a part placed that the card leaves out': [{options: {dnp: ['R1']}}, 'parts', 'parts: rows'],
-  'a part it does not place': [{flaw: 'not placed'}, 'parts', 'placements: rows'],
-  'a part it does not place, in a row of one cell': [{flaw: 'one cell'}, 'parts', 'placements: rows'],
+  'an empty box on the drawing': [{flaw: 'not placed'}, 'parts', 'placements: rows'],
+  'an empty box on the drawing, in a row of one cell': [{flaw: 'one cell'}, 'parts', 'placements: rows'],
+  'another part on the drawing': [{flaw: 'drawn swapped'}, 'parts', 'placements: rows'],
+  'another part on the drawing, on the back': [{flaw: 'drawn swapped', options: {side: 'Both'}}, 'parts', 'placements: rows'],
+  'a part missing from the drawing': [{flaw: 'drawn less'}, 'parts', 'placements: rows'],
+  'a part missing from the drawing, on the back': [{flaw: 'drawn less', options: {side: 'Both'}}, 'parts', 'placements: rows'],
+  'half of a row missing from the drawing': [{flaw: 'drawn half'}, 'parts', 'placements: rows'],
+  'a part on the drawing that nobody asked for': [{flaw: 'drawn more'}, 'parts', 'placements: rows'],
   'a small dialog of another kind': [{flaw: 'small dialog'}, 'dialog', 'quote: product description'],
   'no price before the save': [{flaw: 'no quote'}, 'total', 'quote: price'],
   'in the cart already, shown late': [{flaw: 'late items', cart: [{name: 'ord_0123456789_zz99_Y3', a: '$1.00', b: '$2.00'}]}, 'already', 'cart before'],
@@ -112,6 +136,14 @@ const STOPS = {
   'a page that saves by itself before the card is asked about': [{flaw: 'saves early'}, 'refused', /^(placements|quote|the card)/],
   'a save that would change another item': [{flaw: 'other item'}, 'refused', 'quote: SAVE TO CART', true],
   'a save that hands the order to the staff': [{flaw: 'staff'}, 'refused', 'quote: SAVE TO CART', true],
+  'a form without the box for a program': [{...PROG, flaw: 'program none'}, 'option', 'form: Function test'],
+  'a Function test that does not take': [{...PROG, flaw: 'program deaf'}, 'option', 'form: Function test'],
+  'a program the factory refuses': [{...PROG, flaw: 'program refused'}, 'upload', 'form: program'],
+  'a program the form does not show': [{...PROG, flaw: 'program unseen'}, 'option', 'form: program'],
+  'another program than ours': [{...PROG, flaw: 'program other'}, 'option', 'form: program'],
+  'a program gone by the price page': [{...PROG, flaw: 'program lost'}, 'option', 'quote: program'],
+  'a program on Economic, which has no box for it': [{program: 'program.zip'}, 'options', 'start'],
+  'an upload of a program that is not listed': [{...PROG, rules: RULES.filter(x => x.path !== CALL.program)}, 'refused', 'form: program'],
   'a request that is not listed': [{rules: RULES.filter(x => x.path !== CALL.lists)}, 'refused', /^(files: Process|to parts)/],
 };
 test('everything else stops', {timeout: 240e3}, async () => {
@@ -122,6 +154,7 @@ test('everything else stops', {timeout: 240e3}, async () => {
 });
 test('a job without a choice the owner would pay for opens no browser', async () => {
   for (const k of ['qty', 'pcbaQty', 'type', 'side', 'desc', 'shipTo']) assert.throws(() => checkJob({dir: '/x', name: 'ord_0123456789_a', options: {...OPT, [k]: undefined}, facts: FACTS}), {code: 'options', step: k});
+  for (const [k, step] of [['thickness', 'thickness'], ['picks', 'picks'], ['PCB Thickness', 'name'], ['dnp ', 'name']]) assert.throws(() => checkJob({dir: '/x', name: 'ord_0123456789_a', options: {...OPT, [k]: '0.8mm'}, facts: FACTS}), {code: 'options', step});   // one it doesn't know is never dropped without a word
   for (const j of [null, {}, {dir: 'x', name: 'ord_0123456789_a', options: OPT, facts: FACTS}, {dir: '/x', name: '../a_long_name', options: OPT, facts: FACTS}, {dir: '/x', name: 'ord_0123456789_a', options: OPT, facts: {layers: 2}}]) assert.throws(() => checkJob(j), {code: 'options'});
   checkJob({dir: '/x', name: 'ord_0123456789_a', options: OPT, facts: {layers: 2, size: null}});
 });
@@ -138,6 +171,20 @@ test('the real cart\'s wording, and the parts table', () => {   // the item as t
   for (const [h, c, want] of [['LCSC Part #', 'LCSC:C25744', 'C25744'], ['LCSC Part #', 'C25744;C1', '?'], ['LCSC Part #', '25744', '?'], ['LCSC Part #', '-', ''], ['LCSC Part/Package', 'C25744', 'C25744'], ['JLCPCB Part #', 'C25744 ', 'C25744'], ['Supplier', 'LCSC', ''], ['LCSC Price', '0.01', ''], ['Package', 'C0603', ''], ['Note', 'near C12 pad', ''], ['LCSC', 'tbd', ''], ['LCSC Part #', 'N.A.', ''], ['LCSC Description', '100nF', ''], ['JLC Type', 'Basic', ''], ['JLC Rotation', '90', ''], ['Supplier Part', '296-1234-ND', ''], ['MPN', 'CL05B104KO5NNNC', ''], ['MPN', 'LCSC:C25744', 'C25744'], ['Order Code', 'C25744;C15849', '?'], ['LCSC Part Link', 'LCSC:C25744', 'C25744'], ['Link', 'https://www.lcsc.com/product-detail/x_C25744.html', 'C25744'], ['Link', 'https://example.com/C25744', ''], ['MPN', 'LCSC:C105', 'C105'], ['MPN', 'C105-X', '']]) assert.equal(one(h, c), want, `${h}: ${c}`);
   const row = (names, on, match = ['CL05', 'C1525', '100nF 0402']) => ({names, ticks: [on], match}); assert.deepEqual(leftOut([row('C1,C2', true), row(',R1', true)], bom, []), []); assert.deepEqual(leftOut([row('C1,C2', true), row('R1', false)], bom, ['R1']), ['R1']);
   for (const rows of [[], [row('C1', true), row('R1', true)], [row('C1,C2', true, ['no number']), row('R1', true)], [row('C1,C2', true), row('R1', true), row('X9', true)], [row('C1,C2', true), row('R1', true), row('R1', false)], [row('C1,C2', true), row('R1', true), row('', true)]]) assert.equal(leftOut(rows, bom, []), null);
+});
+test('the list on the drawing, held against the parts page before it', async () => {
+  const on = (names, no, tick = true) => ({names, ticks: [tick], match: ['CL05', no, '10k 0402']}), rows = [on('C1,C2', 'C1525'), on(',R1', 'C25744'), on('R2', 'C25744', false)];
+  const at = (names, part, open = false) => ({names, part, open}), C = at('C1,C2', 'C1525'), R = at('R1', 'C25744'); assert.deepEqual(misplaced([at('C2', 'C1525'), R, at('C1', 'C1525')], rows), []);
+  for (const [list, ...words] of [[[C, R]], [[C], 'R1 is missing'], [[C, at('R1', 'C99999')], 'R1 was matched with C25744, and here it is C99999'], [[C, at('R1', '')], 'R1 was matched with C25744, and here it is without a number'],
+    [[C, R, R], 'R1 is there twice'], [[C, R, at('R2', 'C25744')], 'R2 was not ticked'], [[C, R, at('X9', 'C1')], 'X9 was not ticked'], [[C, at('R1', 'C25744', true)], 'R1 has an empty box beside it'],
+    [[C, R, at('', '', true)], 'a row without a designator has an empty box beside it'], [[], 'C1 is missing', 'C2 is missing', 'R1 is missing']]) assert.deepEqual(misplaced(list, rows), words);
+  for (const list of [[C], [C, R], [C, R, at('R2', 'C25744')]]) assert.deepEqual(misplaced(list, rows, new Set(['R1', 'R2'])), []);   // these may be on it or not
+  // [the side it starts on, what each side lists, parts on both sides?, what comes out, the sides that were pressed]; `null` is a side whose button does nothing
+  for (const [first, sides, both, out, pressed] of [['Top', {Top: [C, R], Bottom: []}, false, [C, R], []], ['Top', {Top: [C], Bottom: [R]}, true, [C, R], ['Bottom', 'Top']], ['Bottom', {Top: [C], Bottom: [R]}, true, [R, C], ['Top', 'Bottom']],
+    ['Top', {Top: [], Bottom: [C, R]}, false, [C, R], ['Bottom', 'Top']], ['', {Top: [C], Bottom: [R]}, false, [C, R], ['Top', 'Bottom']], ['Top', {Top: [C, R], Bottom: null}, true, [C, R], ['Bottom', 'Top']]]) {
+    let side = first; const did = [], view = async want => { if (want) { did.push(want); if (sides[want]) side = want; } return {side, list: sides[side] || []}; };
+    assert.deepEqual(await allPlaced(view, both, rows), out); assert.deepEqual(did, pressed);
+  }
 });
 test('parts lists another agent found the check read wrongly', () => {   // each went on with a wrong part or a part not fitted before 25 December
   const H = 'Comment,Designator,Footprint,LCSC Part #\n', at = (match, names = 'R1', ticks = [true]) => ({names, ticks, match}), OK = at(['CL05', 'C25744', '10k 0402']), BAD = at(['CL05', 'C99999', '10k 0402']);

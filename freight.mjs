@@ -15,8 +15,8 @@ await b.cdp('Network.enable',{});
 let cap=null;
 b.on(m=>{ if(m.method==='Network.requestWillBeSent'&&/calculateGoodsFreight/.test(m.params.request.url)) cap=m.params.request; });
 await upload(b,'input[type=file]',gerber);
-for(let i=0;i<20&&!cap;i++) await sleep(3000);
-if(!cap){console.log('no request');await b.close();process.exit(1);}
+for(let i=0;i<60&&!cap;i++) await sleep(3000);   // a big 10-layer zip took over a minute to be read
+if(!cap){console.log('no request: the page made no freight estimate in 3 min');await b.close();process.exit(1);}
 const body=JSON.parse(cap.postData);
 const hdr={}; for(const k of Object.keys(cap.headers)) if(!/^(content-length|referer|origin|user-agent|sec-|accept-encoding)/i.test(k)) hdr[k]=cap.headers[k];
 const w=args.map(Number);

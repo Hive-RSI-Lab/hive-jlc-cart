@@ -2,6 +2,7 @@
 // (25 Dec 2026); only addresses and names of fields are kept. No checkout and no pay address is on it, and tests/test_cart_list.mjs holds it to that.
 // Made by projects/goal-to-board/g10ae/make_list.mjs; when the shop changes its pages, record again and make it again.
 // Each call: path, method, names after the "?", its body (none, unread for a file or a list, or the names of its fields), other header names than the usual two.
+// smtGood/uploadSmtPersonalFile was added by hand from a recording of the form's Function test (28 Dec 2026): the program the factory loads.
 // secret/update is there twice: a browser that has no page key yet asks without a body.
 const C = 'cart.jlcpcb.com', USUAL = 'secretkey x-xsrf-token', names = t => Object.fromEntries(t.split(' ').filter(Boolean).map(n => [n, true]));
 const rule = (host, as) => ([path, method, query, body, heads = USUAL]) => { const kind = /^(json|form):/.exec(body)?.[1];
@@ -100,6 +101,7 @@ const CALLS = [
   ['/api/overseas-core-platform/shoppingCart/smtGood/getDfmResultFile/V2', 'POST', '', 'form: bomFileNo coordinateFileNo pcbFileNo smtGoodsCacheAccessId'],
   ['/api/overseas-core-platform/shoppingCart/smtGood/getServiceNameList', 'GET', '_t', ''],
   ['/api/overseas-core-platform/shoppingCart/smtGood/uploadPatchImgFile', 'POST', '', 'unread'],
+  ['/api/overseas-core-platform/shoppingCart/smtGood/uploadSmtPersonalFile', 'POST', '', 'unread', 'loading-close secretkey x-xsrf-token'],
   ['/api/overseas-core-platform/shoppingCart/smtOrderLimitCheck', 'POST', '', 'json: achieveTime adornBestrow cuprumThickness insideCuprumThickness maxStencilCounts panelLength panelWidth pcbAdornColor pcbAdornPut pcbPlateType pcbStencilLayer pcbThicknessType'],
   ['/api/overseas-core-platform/traceCode/getQrCodeSerialNumberNewFlag', 'GET', '_t', ''],
   ['/api/overseas-pcb-order/v1/dictionaryCache/queryItemByDictionaryId', 'GET', '_t dictionaryId', ''],
