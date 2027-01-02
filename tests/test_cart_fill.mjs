@@ -26,6 +26,10 @@ test('a full order: every choice made, the cart read back', {timeout: 60e3}, asy
   assert.ok(!JSON.stringify(r).includes('other') && fs.readFileSync(`${dir}/cart-before.txt`, 'utf8').includes('other_board'));   // what was in the cart is for the owner's folder only
   for (const f of fs.readdirSync(dir).filter(f => /^(log|cart|form|quote)/.test(f))) assert.equal(fs.statSync(`${dir}/${f}`).mode & 0o77, 0, f);
 });
+test('a description from the factory list, with one space where the page has two', {timeout: 60e3}, async () => {
+  const {r, s, log} = await run({options: {desc: ['Reserch\\Education\\DIY\\Entertainment', 'DIY Hobby Circuit Board - HS Code 902300']}});
+  assert.equal(r.state, 'filled', log); assert.equal(s.added[0].spec.desc, 'Reserch\\Education\\DIY\\Entertainment / DIY Hobby Circuit Board  - HS Code 902300');
+});
 const PROG = {program: 'program.zip', options: {type: 'Standard'}};
 test('a program for the chip goes along: Function test is on, the zip is with the factory, also when the options start closed', {timeout: 60e3}, async () => {
   for (const {r, s, log} of await Promise.all([run(PROG), run({...PROG, flaw: 'program shut'})])) {
